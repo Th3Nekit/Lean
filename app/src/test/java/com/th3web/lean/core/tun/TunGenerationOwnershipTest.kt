@@ -6,7 +6,7 @@ import org.junit.Test
 
 class TunGenerationOwnershipTest {
     @Test
-    fun `detached tun is one shot and remains active for handover`() {
+    fun detachedTunIsOneShotAndRemainsActiveForHandover() {
         val ownership = TunGenerationOwnership()
         ownership.begin(7)
         ownership.requireMayEstablish(7, borrowedLeaseExists = false)
@@ -21,7 +21,7 @@ class TunGenerationOwnershipTest {
     }
 
     @Test
-    fun `closing old generation cannot clear detached marker of newer generation`() {
+    fun closingOldGenerationCannotClearDetachedMarkerOfNewerGeneration() {
         val ownership = TunGenerationOwnership()
         ownership.begin(8)
         ownership.markDetached(8)

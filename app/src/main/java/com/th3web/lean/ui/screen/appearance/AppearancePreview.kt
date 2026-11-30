@@ -58,31 +58,6 @@ import com.th3web.lean.ui.theme.leanShapes
 import com.th3web.lean.ui.theme.leanTypography
 import com.th3web.lean.ui.tr
 
-/**
- * The «Витрина», a working miniature of the app, drawn in a look that is not the app's.
- *
- * the one rule this file exists to keep: it reads no theme global. Not `LeanColors`, not
- * `LeanCorner`, not `LeanType`, not `LeanMetrics`. Everything it draws comes from the
- * [palette] and [spec] it is handed, and its content sits inside its own nested
- * [MaterialTheme] built from the same pair.
- *
- * That is what lets a preset thumbnail and a slider still under the finger render a look
- * the app is not wearing. The alternative, publishing the draft to the globals and letting
- * the real components draw it, would repaint the entire screen behind the sheet on every
- * frame of a drag: `LeanColors` is read ~314 times across 19 files and is snapshot state,
- * not a CompositionLocal, so there is no scope in which a draft could be confined.
- *
- * It is also why the ~three scenes below are hand-drawn instead of calling `ServerRow`,
- * `SubscriptionCard` or `LeanBadge`: those read the globals, so inside the preview they
- * would silently render the live look next to the draft one, the exact "preview lies"
- * Failure this whole design is built to make impossible. The cost is this file; the cost of
- * the alternative is a lie the user only discovers after committing.
- *
- * The nested theme is not decoration either: reading `MaterialTheme.shapes` and
- * `MaterialTheme.typography` inside it is how «Скругление», «Шрифт» and «Размер текста»
- * reach the miniature without a second lookup table, B1's `leanTypography` and B2's
- * `leanShapes` feed both the app and the preview from one place.
- */
 @Composable
 fun AppearancePreview(
     palette: LeanPalette,
@@ -96,18 +71,7 @@ fun AppearancePreview(
     height: Dp = PreviewHeight,
     onHeroClick: (() -> Unit)? = null,
 ) {
-    // Two gates, both required. [animate] is the caller's, «Показывать витрину» off, or a
-    // thumbnail, means no frame driver on a settings screen at all. `motionEnabled` is the
-    // look's: a preset with «Анимации → выкл» must preview as still, or the switch appears
-    // not to work. The transitions below are then created only when both hold, never
-    // created-and-ignored, the RefreshGlyph rule (an infinite transition requests frames
-    // for as long as it is composed, whatever its output is used for).
     val moving = animate && spec.motionEnabled
-    // Memoised for the same reason `LeanTheme` memoises them: `MaterialTheme` provides
-    // these through CompositionLocals, so a fresh `Shapes`/`Typography` instance per
-    // recomposition invalidates every reader in the subtree. A carousel of seven live
-    // preset cards recomposes as it scrolls, and each rebuild is fifteen `TextStyle`
-    // allocations that compare unequal to the fifteen before them.
     val shapes = remember(spec.corner) { leanShapes(spec.corner) }
     val typography = remember(spec) { leanTypography(spec) }
     MaterialTheme(
@@ -116,22 +80,12 @@ fun AppearancePreview(
         typography = typography,
     ) {
         val frame = MaterialTheme.shapes.large
-        // heightIn, not height. [height] is a floor that keeps the frame from jumping as the
-        // scene changes; it is not a cap, because the content inside is measured in `sp` and
-        // therefore grows with both «Размер текста» and the device's own font scale. A fixed
-        // height would clip the traffic row off the bottom for anyone running large system
-        // fonts, silently, and only for them.
         Box(
             modifier = modifier
                 .fillMaxWidth()
                 .heightIn(min = height)
                 .clip(frame)
                 .background(palette.background)
-                // The showcase exists to answer "what will this look like", so a picture
-                // background has to appear in it, otherwise the one setting whose result
-                // is hardest to imagine is the one the preview stays silent about. Drawn
-                // through the same planner the real canvas uses, so the crop, zoom, tint
-                // and blur shown here are the ones the home screen will use.
                 .drawBehind {
                     if (spec.bgStyle == "image") {
                         val image = BackgroundImage.forBlur(spec.bgImageBlur)
@@ -153,7 +107,6 @@ fun AppearancePreview(
     }
 }
 
-/** Which miniature to draw. Plain ints so the caller's segmented control indexes straight in. */
 object PreviewScene {
     const val HOME = 0
     const val SERVERS = 1
@@ -161,13 +114,6 @@ object PreviewScene {
     const val COUNT = 3
 }
 
-/**
- * The next state in the demo cycle, for the tap-the-hero affordance.
- *
- * Lives here rather than in the tab because the cycle is a property of the showcase: it
- * exists so the reserved sage «Подключено» ink and the error ink can be seen without
- * raising a tunnel or breaking one, and those two are the whole reason to cycle at all.
- */
 fun nextPreviewState(state: VpnState): VpnState = when (state) {
     is VpnState.Disconnected -> VpnState.Connecting
     is VpnState.Connecting -> PreviewConnected
@@ -175,16 +121,9 @@ fun nextPreviewState(state: VpnState): VpnState = when (state) {
     else -> VpnState.Disconnected
 }
 
-/**
- * Floor for the full showcase, roughly the natural height of its tallest scene, so
- * switching «Сцена» does not resize the header while the user is comparing looks.
- */
 val PreviewHeight = 216.dp
 
-/** Floor for a preset thumbnail: the reduced hero plus one line, with room for large fonts. */
 val PreviewThumbHeight = 104.dp
-
-// ── Scenes ───────────────────────────────────────────────────────────────────
 
 @Composable
 private fun HomeScene(
@@ -247,8 +186,6 @@ private fun SettingsScene(palette: LeanPalette, spec: AppearanceSpec, compact: B
     val card = MaterialTheme.shapes.large
     Column(modifier = Modifier.fillMaxWidth().padding(scenePad(spec, compact))) {
         Text(
-            // «Подписи разделов заглавными» is two lines of code and changes the character
-            // of the whole interface, so it earns the one label this scene carries.
             if (spec.sectionCaps) tr("Внешний вид").uppercase() else tr("Внешний вид"),
             color = palette.accent,
             style = MaterialTheme.typography.labelMedium,
@@ -267,9 +204,6 @@ private fun SettingsScene(palette: LeanPalette, spec: AppearanceSpec, compact: B
             if (!compact) {
                 if (spec.showDividers) PreviewDivider(palette, spec)
                 PreviewSettingsRow(palette, spec, LeanIcon.Power, tr("Соединение")) {
-                    // Stock M3, inside the nested theme it already resolves against the
-                    // draft scheme, so it is one of the few real widgets that can be used
-                    // here without leaking the live look.
                     Switch(checked = true, onCheckedChange = null)
                 }
             }
@@ -277,14 +211,6 @@ private fun SettingsScene(palette: LeanPalette, spec: AppearanceSpec, compact: B
     }
 }
 
-// ── Home pieces ──────────────────────────────────────────────────────────────
-
-/**
- * The connect hero, at a quarter scale. Same `drawBehind` recipe as the real button, a
- * stroked circle at rest, a 100° sweeping arc while connecting, because the four
- * «Кнопка подключения» styles differ only in stroke, fill and ring count, and that is
- * exactly what this draws.
- */
 @Composable
 private fun PreviewHero(
     palette: LeanPalette,
@@ -338,7 +264,6 @@ private fun PreviewHero(
                     )
                     return@drawBehind
                 }
-                // «Кнопка подключения → диск» is the one style with no ring at all.
                 if (spec.heroStyle == "disc") return@drawBehind
                 val stroke = when {
                     minimal -> RingStrokeMinimal
@@ -418,8 +343,6 @@ private fun TrafficCell(arrow: String, rate: Long, total: Long, palette: LeanPal
     }
 }
 
-// ── Server-list pieces ───────────────────────────────────────────────────────
-
 @Composable
 private fun PreviewServerRow(
     palette: LeanPalette,
@@ -478,15 +401,6 @@ private fun PreviewServerRow(
     }
 }
 
-/**
- * The four-bar meter and its readout.
- *
- * The tier is picked here, from [LeanPalette]'s own ramp and [AppearanceSpec]'s own
- * thresholds, rather than by calling `latencyTier`, that one resolves against the live
- * `LeanColors` ramp, so a preview using it would show the app's current «Цвет пинга»
- * next to the draft's everything-else. Reading the ramp off the palette makes «Цвет пинга»
- * and «Пороги пинга» previewable for free.
- */
 @Composable
 private fun PreviewLatency(palette: LeanPalette, spec: AppearanceSpec, ms: Int) {
     val (ink, bars) = previewTier(palette, spec, ms)
@@ -546,8 +460,6 @@ private fun PreviewTag(palette: LeanPalette, spec: AppearanceSpec, text: String,
     }
 }
 
-// ── Settings pieces ──────────────────────────────────────────────────────────
-
 @Composable
 private fun PreviewSettingsRow(
     palette: LeanPalette,
@@ -592,7 +504,6 @@ private fun PreviewValuePill(palette: LeanPalette, value: String) {
     }
 }
 
-/** The hairline, at the indent «Отступ разделителей» asks for, derived from the badge, as the real one is. */
 @Composable
 private fun PreviewDivider(palette: LeanPalette, spec: AppearanceSpec) {
     val indent = if (spec.dividerIndent == "full") 0.dp else badgeSize(spec) + 18.dp
@@ -605,12 +516,6 @@ private fun PreviewDivider(palette: LeanPalette, spec: AppearanceSpec) {
     )
 }
 
-// ── Debug readout («Показать ключ оформления») ────────────────────────────────
-
-/**
- * The look, printed. A screenshot of this replaces the twenty clarifying questions a
- * support thread otherwise needs to reconstruct what the user is actually looking at.
- */
 @Composable
 private fun BoxScope.DebugOverlay(palette: LeanPalette, spec: AppearanceSpec) {
     Column(
@@ -641,19 +546,12 @@ private fun BoxScope.DebugOverlay(palette: LeanPalette, spec: AppearanceSpec) {
 
 private fun hexOf(color: Color): String = "#%06X".format(color.toArgb().toLong() and 0xFFFFFFL)
 
-// ── Shared resolution ────────────────────────────────────────────────────────
-//
-// These re-derive from [AppearanceSpec] what LeanMetrics publishes for the live app. That
-// duplication is intentional, not an oversight: LeanMetrics mirrors the look the app is
-// wearing, and the preview's whole job is to draw one it is not.
-
 private fun rimWidth(spec: AppearanceSpec): Dp = when (spec.outlineWeight) {
     "none" -> 0.dp
     "strong" -> 1.5.dp
     else -> 1.dp
 }
 
-/** A thumbnail has no room to spend on density; only the full showcase previews «Плотность». */
 private fun scenePad(spec: AppearanceSpec, compact: Boolean): Dp = when {
     compact -> 8.dp
     spec.density == "compact" -> 10.dp
@@ -673,7 +571,6 @@ private fun badgeSize(spec: AppearanceSpec): Dp = when (spec.density) {
     else -> 30.dp
 }
 
-/** A zero-width border still allocates a draw node, and «Контуры → нет» means none. */
 private fun Modifier.rim(width: Dp, color: Color, shape: Shape): Modifier =
     if (width <= 0.dp) this else border(width, color, shape)
 
@@ -692,11 +589,6 @@ private fun statusLabel(state: VpnState): String = when (state) {
     else -> tr("Нажмите для подключения")
 }
 
-/**
- * Connected inks the status line with [LeanPalette.connected], the reserved sage. It is
- * the app's one reassuring colour and the only thing «Цвет „Подключено"» moves, so
- * the showcase is the only place it can be judged without actually raising a tunnel.
- */
 private fun statusInk(palette: LeanPalette, state: VpnState): Color = when (state) {
     is VpnState.Connected -> palette.connected
     is VpnState.Connecting, is VpnState.Stopping -> palette.connecting
@@ -704,23 +596,12 @@ private fun statusInk(palette: LeanPalette, state: VpnState): Color = when (stat
     else -> palette.textSecondary
 }
 
-/** Duration under the look's own «Анимации» multiplier; floored so a tween can never be 0ms. */
 private fun scaledMs(ms: Int, spec: AppearanceSpec): Int =
     (ms * spec.motionScale).toInt().coerceAtLeast(1)
 
-/**
- * The two demo states that carry a payload, hoisted so the cycle allocates nothing and two
- * consecutive taps compare equal instead of recomposing the whole miniature.
- *
- * Public because a thumbnail wants [PreviewConnected] specifically: at rest the hero is all
- * neutrals (outline ring, `surfaceVariant` disc, secondary glyph), so a disconnected
- * miniature shows a preset's canvas and corners but not one pixel of its accent, which is
- * the thing most presets differ by.
- */
 val PreviewConnected: VpnState = VpnState.Connected("preview")
 val PreviewError: VpnState = VpnState.Error("preview")
 
-// Hero geometry, the real button's 224/204/78dp at roughly 2.8x down.
 private val HeroSize = 80.dp
 private val CompactHeroSize = 46.dp
 private const val DiscRatio = 204f / 224f
@@ -735,7 +616,6 @@ private const val BreathFloor = 0.55f
 private const val SweepMs = 1_200
 private const val BreathMs = 2_400
 
-// Server-row geometry, the real row's 4/32dp stripe, scaled to the miniature.
 private val StripeWidth = 3.dp
 private val StripeHeight = 20.dp
 private val MeterWidth = 17.dp
@@ -747,8 +627,6 @@ private val MeterBarFractions = listOf(0.34f, 0.55f, 0.76f, 1f)
 private const val BadgeGlyphRatio = 0.52f
 private const val DebugScrimAlpha = 0.82f
 
-// Sample content. Place names and protocol tags, never UI copy: the miniature must show
-// the user's fonts and inks, not invent strings the tab would then have to translate.
 private const val SampleServer = "Frankfurt"
 private const val SampleServer2 = "Zürich"
 private const val SampleServer3 = "Amsterdam"

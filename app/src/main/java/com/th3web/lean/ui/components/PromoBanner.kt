@@ -48,28 +48,13 @@ import com.th3web.lean.ui.theme.leanGlass
 import com.th3web.lean.ui.theme.motionAllowed
 import com.th3web.lean.ui.tr
 
-/**
- * The «Lean VPN в Telegram» promo card, shown at the top of the Servers screen,
- * where subscriptions are actually managed, so "оформите подписку" lands next to
- * the thing it talks about instead of crowding the connect button on Home.
- *
- * The title owns the full width of its column: sharing the row with a text call to
- * action squeezes it to an ellipsis on a normal phone, so the action is a compact
- * trailing chip instead.
- */
 @Composable
 fun TelegramPromoBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    // «Блоки → Баннер Telegram». Honoured here rather than at the call site: the banner
-    // is one component wherever it is placed, and a gate left behind on a screen it has
-    // moved away from is a knob that silently stops working.
     if (!BuildConfig.SHOWS_PROMO) return
     if (!LeanOptions.showBannerBlock) return
     val animate = motionAllowed() && LeanOptions.bannerSheen
     Surface(
         onClick = onClick,
-        // Glass like every other panel on this screen; the Surface's own fill goes
-        // transparent so it does not sit on top of the backdrop the glass just drew.
-        // leanGlass falls back to exactly this colour when there is no wallpaper.
         modifier = modifier.fillMaxWidth().leanGlass(LeanCorner.Card, LeanColors.Surface),
         shape = LeanCorner.Card,
         color = Color.Transparent,
@@ -94,9 +79,6 @@ fun TelegramPromoBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
                     text = tr(TELEGRAM_BOT_TITLE),
                     color = LeanColors.TextPrimary,
                     style = LeanType.cardName,
-                    // Two lines, not one: the EN string ("Lean VPN on Telegram") and
-                    // a large system font scale both need the room, and the card is
-                    // free to grow, nothing below it depends on a fixed height.
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -110,9 +92,6 @@ fun TelegramPromoBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 )
             }
             Spacer(Modifier.width(10.dp))
-            // The call to action as a glyph, costing a chip's width rather than a
-            // label's. The whole card is clickable, so this is an affordance and not the
-            // only hit target, hence contentDescription rather than a visible label.
             val cta = tr(TELEGRAM_BOT_CTA)
             Surface(
                 shape = CircleShape,
@@ -135,24 +114,9 @@ fun TelegramPromoBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * A slow iridescent band drifting across the card, the promo's only decoration,
- * drawn under the content so it never touches text contrast.
- *
- * Colours come from the live MD3 scheme (primary → tertiary → secondary), so the
- * sheen follows the user's palette pick instead of hardcoding a brand gradient.
- * Alphas stay under ~0.22 to keep it a sheen rather than a second background.
- * With motion off it degrades to a single static pass of the same gradient, the
- * card still reads as "special", nothing moves.
- */
 @Composable
 private fun Modifier.iridescentSheen(animate: Boolean): Modifier {
     val scheme = MaterialTheme.colorScheme
-    // The transition exists only while it is wanted. Animating to a constant
-    // target still leaves an infinite transition composed, and that asks the
-    // frame clock for a callback forever: this is the app's only permanently
-    // running driver outside the connect hero, so «Анимации → выкл» has to remove
-    // it, not merely freeze its output. Same rule as `RefreshGlyph`.
     val phase = if (animate) {
         val transition = rememberInfiniteTransition(label = "promoSheen")
         val drift by transition.animateFloat(
@@ -173,9 +137,6 @@ private fun Modifier.iridescentSheen(animate: Boolean): Modifier {
         scheme.primary.copy(alpha = 0f),
     )
     return drawBehind {
-        // The band is wider than the card and travels a full card+band span, so
-        // the sweep enters from off-screen left and fully exits right, no visible
-        // jump when the linear animation wraps back to 0.
         val span = size.width * 1.5f
         val head = phase * (size.width + span) - span
         drawRect(

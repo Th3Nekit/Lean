@@ -43,21 +43,11 @@ import com.th3web.lean.ui.theme.HomeBlock
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.tr
 
-/**
- * «Главный экран», the connect hero and what surrounds it.
- *
- * The showcase is pinned on the home scene here, and tapping its hero cycles
- * disconnected → connecting → connected → error: the four hero styles differ mostly in what
- * they do while a tunnel is coming up, which is the one moment nobody wants to reproduce by
- * actually connecting four times.
- */
 @Composable
 fun AppearanceHomeStyleScreen(onBack: () -> Unit) {
     val repo = LeanApp.instance.settings
     val settings by repo.state.collectAsStateWithLifecycle()
     val editor = rememberAppearanceEditor(settings)
-    // The rail's draft clears when its own committed value lands, not on release, releasing
-    // first would show the old number for the frames the DataStore write takes.
     var peekDraft by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(settings.quickPeek) { peekDraft = null }
     val shown = remember(settings, peekDraft) {
@@ -178,7 +168,6 @@ fun AppearanceHomeStyleScreen(onBack: () -> Unit) {
     }
 }
 
-/** A switch row for the block mask; the dialog stays open so all four can be set in one visit. */
 @Composable
 private fun BlockRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
@@ -204,13 +193,6 @@ private val HERO_GLYPHS: List<Pair<String, String>> = listOf(
     "pulse" to "Пульс",
 )
 
-/**
- * The blocks «Главный экран» can turn off.
- *
- * The Telegram banner is absent from the build that carries no promotion: a switch for
- * something that is not there reads as broken, and its counter would say one more block
- * exists than the screen can show.
- */
 private val HOME_BLOCKS: List<Pair<Int, String>> = buildList {
     add(HomeBlock.SUBSCRIPTION to "Подписка")
     add(HomeBlock.QUICK_PICK to "Быстрый выбор")

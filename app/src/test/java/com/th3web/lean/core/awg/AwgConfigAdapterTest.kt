@@ -20,7 +20,7 @@ class AwgConfigAdapterTest {
     private val adapter = AwgConfigAdapter()
 
     @Test
-    fun `serializer follows pinned official order and preserves zero preshared key`() {
+    fun serializerFollowsPinnedOfficialOrderAndPreservesZeroPresharedKey() {
         val profile = profile(
             preSharedKey = key(0),
             allowedIps = listOf("0.0.0.0/0", "10.0.0.0/8"),
@@ -66,7 +66,7 @@ class AwgConfigAdapterTest {
     }
 
     @Test
-    fun `zero optional numeric and blank opaque fields are omitted`() {
+    fun zeroOptionalNumericAndBlankOpaqueFieldsAreOmitted() {
         val prepared = adapter.prepare(profile(), policy())
         val serialized = adapter.userspaceConfig(prepared, "[2001:db8::1]:51820")
 
@@ -77,14 +77,8 @@ class AwgConfigAdapterTest {
         assertTrue(serialized.endsWith("\n"))
     }
 
-    /**
-     * Without a keepalive the core never starts a handshake by itself: bringing the device
-     * up sends one only for a peer whose interval is above zero, so a profile at zero sat
-     * waiting for whatever app on the phone first pushed a packet into the fresh tun. A
-     * config that names its own interval keeps it.
-     */
     @Test
-    fun `a profile with no keepalive is given one so the handshake starts at once`() {
+    fun aProfileWithNoKeepaliveIsGivenOneSoTheHandshakeStartsAtOnce() {
         assertEquals(25, adapter.prepare(profile(), policy()).persistentKeepalive)
         assertEquals(
             9,
@@ -92,27 +86,17 @@ class AwgConfigAdapterTest {
         )
     }
 
-    /**
-     * What made a tunnel handshake, carry a few kilobytes and then go quiet.
-     *
-     * s4 pads EVERY transport packet, and those bytes ride OUTSIDE the tun's MTU — so a
-     * perfectly ordinary 1280 still puts 1280 + 80 + s4 on the wire. Past the path MTU the
-     * full-size packets vanish while everything small keeps working. The junk is therefore
-     * subtracted from the frame the tun is allowed to hand the core.
-     */
     @Test
-    fun `transport junk is taken out of the tunnel's own frame size`() {
+    fun transportJunkIsTakenOutOfTheTunnelsOwnFrameSize() {
         val padded = adapter.prepare(
             profile(awg = AmneziaParams(s4 = 300), allowedIps = listOf("0.0.0.0/0")),
             policy(ipv6 = false),
         )
-        // 1500 path - 80 outer - 300 junk.
         assertEquals(1120, padded.tunSpec.mtu)
     }
 
-    /** With no per-packet padding the chosen number stands, untouched. */
     @Test
-    fun `without transport junk the setting is what the tunnel gets`() {
+    fun withoutTransportJunkTheSettingIsWhatTheTunnelGets() {
         val plain = adapter.prepare(
             profile(awg = AmneziaParams(jc = 4), allowedIps = listOf("0.0.0.0/0")),
             policy(ipv6 = false),
@@ -120,12 +104,8 @@ class AwgConfigAdapterTest {
         assertEquals(1280, plain.tunSpec.mtu)
     }
 
-    /**
-     * A tunnel that routes IPv6 cannot go below its minimum link MTU whatever the junk
-     * costs — dropping under it would break more than the padding does.
-     */
     @Test
-    fun `an ipv6 route holds the floor at 1280`() {
+    fun anIpv6RouteHoldsTheFloorAt1280() {
         val v6 = adapter.prepare(
             profile(
                 localAddresses = listOf("10.0.0.2/32", "2001:db8::2/128"),
@@ -138,7 +118,7 @@ class AwgConfigAdapterTest {
     }
 
     @Test
-    fun `cidr parser emits canonical address text from the pinned parser`() {
+    fun cidrParserEmitsCanonicalAddressTextFromThePinnedParser() {
         val prepared = adapter.prepare(
             profile(
                 localAddresses = listOf(
@@ -161,16 +141,13 @@ class AwgConfigAdapterTest {
                 "public_key=${prepared.publicKeyHex}\n" +
                 "allowed_ip=2001:db8:0:0:0:0:0:0/64\n" +
                 "endpoint=[2001:db8:0:0:0:0:0:8]:51820\n" +
-                // The fixture asks for no keepalive; the adapter supplies one anyway,
-                // because the core starts a handshake on its own ONLY for a peer that has
-                // one. See DEFAULT_KEEPALIVE_SECONDS.
                 "persistent_keepalive_interval=25\n",
             adapter.userspaceConfig(prepared, "[2001:db8:0:0:0:0:0:8]:51820"),
         )
     }
 
     @Test
-    fun `validation rejects malformed values without echoing key material`() {
+    fun validationRejectsMalformedValuesWithoutEchoingKeyMaterial() {
         val badKey = "not-a-wireguard-key"
         val error = runCatching {
             adapter.prepare(profile(privateKey = badKey), policy())
@@ -202,7 +179,7 @@ class AwgConfigAdapterTest {
     }
 
     @Test
-    fun `validation rejects missing load bearing profile fields`() {
+    fun validationRejectsMissingLoadBearingProfileFields() {
         assertFails("адрес") { adapter.prepare(profile(localAddresses = emptyList()), policy()) }
         assertFails("приват") { adapter.prepare(profile(privateKey = ""), policy()) }
         assertFails("публич") {
@@ -223,7 +200,7 @@ class AwgConfigAdapterTest {
     }
 
     @Test
-    fun `tun request uses profile data dns fallback and ipv6 gate`() {
+    fun tunRequestUsesProfileDataDnsFallbackAndIpv6Gate() {
         val enabled = adapter.prepare(
             profile(
                 localAddresses = listOf("10.0.0.2/32", "2001:db8::2/128"),

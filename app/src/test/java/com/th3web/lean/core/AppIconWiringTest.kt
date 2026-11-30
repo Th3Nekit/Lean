@@ -7,24 +7,7 @@ import org.junit.Test
 import com.th3web.lean.data.AppearanceNorm
 import com.th3web.lean.ui.screen.APP_ICON_OPTIONS
 
-/**
- * The launcher icon is wired across three places that cannot see each other: the
- * manifest's `<activity-alias>` set, [AppIcon]'s key → alias map, and the picker's option
- * list. Nothing makes them agree, and every way they can disagree is bad in a way the
- * user cannot recover from:
- *
- *  - a picker option whose alias is missing from the manifest → tapping it disables the
- *    alias that WAS enabled and enables nothing, and the app disappears from the home
- *    screen with no obvious way back;
- *  - an alias in the manifest that nothing lists → dead weight, but also a variant a user
- *    can be stuck on with no way to see it selected;
- *  - a key in [AppIcon] the picker never offers → the same, one layer down.
- *
- * So the manifest is read as text (unit tests run with the module directory as the
- * working directory) and the three sets are compared directly.
- */
 class AppIconWiringTest {
-
     private val manifest: String by lazy {
         val file = File("src/main/AndroidManifest.xml")
         assertTrue("cannot find the manifest from ${File(".").absolutePath}", file.isFile)
@@ -39,7 +22,7 @@ class AppIconWiringTest {
     }
 
     @Test
-    fun `every icon the picker offers has an alias in the manifest`() {
+    fun everyIconThePickerOffersHasAnAliasInTheManifest() {
         val missing = APP_ICON_OPTIONS.map { it.first }.filter { key ->
             val alias = AppIcon.aliasFor(key)?.substringAfterLast('.')
             alias == null || alias !in manifestAliases
@@ -48,7 +31,7 @@ class AppIconWiringTest {
     }
 
     @Test
-    fun `the manifest declares no launcher alias nothing can select`() {
+    fun theManifestDeclaresNoLauncherAliasNothingCanSelect() {
         val offered = APP_ICON_OPTIONS.map { it.first }
             .mapNotNull { AppIcon.aliasFor(it)?.substringAfterLast('.') }
             .toSet()
@@ -61,7 +44,7 @@ class AppIconWiringTest {
      * still lands somewhere sensible.
      */
     @Test
-    fun `the default variant leads both lists`() {
+    fun theDefaultVariantLeadsBothLists() {
         assertEquals(AppIcon.DEFAULT, APP_ICON_OPTIONS.first().first)
         assertEquals(AppIcon.DEFAULT, AppIcon.variants().first())
     }
@@ -76,25 +59,25 @@ class AppIconWiringTest {
      * whatever you picked, and a restored backup silently lost the choice.
      */
     @Test
-    fun `every variant survives being read back`() {
+    fun everyVariantSurvivesBeingReadBack() {
         val lost = AppIcon.variants().filter { AppearanceNorm.appIcon(it) != it }
         assertEquals("variants the normaliser resets to default", emptyList<String>(), lost)
     }
 
     @Test
-    fun `the normaliser knows exactly the variants that exist`() {
+    fun theNormaliserKnowsExactlyTheVariantsThatExist() {
         assertEquals(AppIcon.variants().toSet(), AppearanceNorm.APP_ICON_KEYS)
     }
 
     @Test
-    fun `anything else still falls back to the default`() {
+    fun anythingElseStillFallsBackToTheDefault() {
         assertEquals(AppIcon.DEFAULT, AppearanceNorm.appIcon(null))
         assertEquals(AppIcon.DEFAULT, AppearanceNorm.appIcon(""))
         assertEquals(AppIcon.DEFAULT, AppearanceNorm.appIcon("from-a-newer-build"))
     }
 
     @Test
-    fun `no variant is listed twice`() {
+    fun noVariantIsListedTwice() {
         val keys = APP_ICON_OPTIONS.map { it.first }
         assertEquals(keys.size, keys.toSet().size)
         val labels = APP_ICON_OPTIONS.map { it.second }

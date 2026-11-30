@@ -36,23 +36,9 @@ class AwgEngine(
     private val generationIsCurrent: (Long) -> Boolean,
     private val tunnel: AwgTunnelSession,
     private val protectSocket: (Int) -> Boolean,
-    /** Receives the live device handle too, so the host can read UAPI counters. */
     private val onStarted: suspend (Long, Profile, Int) -> AwgSessionObserver,
-    /** Overridable so the no-handshake path can be tested without the full wait. */
     private val handshakeTimeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
-    /**
-     * Where progress goes. Injected rather than reaching for the log singleton: this
-     * engine is unit-tested against fakes and has no business knowing about the UI.
-     */
     private val onProgress: (String) -> Unit = {},
-    /**
-     * The core's own log ([AwgNativeLog]), read only when a start has already failed.
-     *
-     * Every reason the library refuses, a UAPI key it does not know, a port it cannot
-     * bind, a tun it cannot wrap, is printed by the Go side and by nothing else, so
-     * without this the app can report only that it failed. Injected, so tests keep the
-     * failure paths free of process spawning.
-     */
     private val nativeLog: () -> List<String> = { emptyList() },
 ) : AwgRuntime {
     override suspend fun start(command: ConnectionCommand, profile: Profile): ConnectionSession {
@@ -87,16 +73,9 @@ class AwgEngine(
                 }
             }
             val nativeSettings = checkNotNull(settings)
-            // The two things that decide whether a tunnel that handshakes also carries:
-            // the frame size it was built with, and whether the obfuscation is padding
-            // every packet on top of that. Stated up front so a log from the field answers
-            // the question without a second round trip.
             onProgress(
                 "AmneziaWG: MTU %d%s, обфускация %s".format(
                     prepared.tunSpec.mtu,
-                    // Named when it is not the number the user chose, because a silently
-                    // lowered MTU is indistinguishable from a setting that did not apply,
-                    // and that confusion is what cost the last few rounds.
                     if (prepared.tunSpec.mtu < policy.wgMtu) {
                         " (снижен с %d: обфускация добавляет байты в каждый пакет)"
                             .format(policy.wgMtu)
@@ -112,10 +91,6 @@ class AwgEngine(
             ensureCurrent(command.generation)
             handle = native.turnOn("lean-awg-${command.generation}", rawFd, nativeSettings)
             if (handle < 0) {
-                // turnOn returns a bare -1 for everything: a rejected UAPI key, a port it
-                // could not bind, a tun it could not wrap. The reason exists, the Go side
-                // logged it, so put it where the user and a diagnostics report can see it
-                // instead of leaving them with "не удалось" and nothing else.
                 reportNativeLog()
                 throw AwgRuntimeException("Не удалось запустить AmneziaWG")
             }
@@ -152,23 +127,6 @@ class AwgEngine(
         }
     }
 
-    /**
-     * Blocks the connect until the peer has actually answered a handshake, for as long as
-     * the PROTOCOL is still trying.
-     *
-     * Everything before this point can succeed on a tunnel that will never carry a byte:
-     * `turnOn` returns a handle as soon as the device is configured, and WireGuard is
-     * silent by design, a wrong key, a wrong Endpoint or obfuscation parameters that do
-     * not match the server produce no error anywhere, just a peer that never replies.
-     * Reporting «подключено» at that point produces the report that says "connects, no
-     * errors, no speed", a log of connect/disconnect pairs with no error line between.
-     *
-     * `last_handshake_time_sec` is the one unambiguous proof the far side is really
-     * there: it stays 0 until a handshake completes. The wait is generous because the
-     * initiation is triggered by the first packet through the fresh TUN (Android's own
-     * connectivity probe does that within a second), and may be retried a couple of times
-     * on a slow link.
-     */
     private suspend fun awaitHandshake(generation: Long, handle: Int) {
         val startedAt = System.nanoTime()
         val deadline = startedAt + handshakeTimeoutMs * 1_000_000L
@@ -182,7 +140,6 @@ class AwgEngine(
                 )
                 return
             }
-            // A wait this long has to say so, or it reads as a hang.
             if (System.nanoTime() >= nextNotice) {
                 nextNotice += HANDSHAKE_NOTICE_MS * 1_000_000L
                 onProgress(
@@ -191,10 +148,6 @@ class AwgEngine(
                 )
             }
             if (System.nanoTime() >= deadline) {
-                // The peer stayed silent for as long as the protocol keeps trying. The
-                // core logged every initiation it sent and every packet it dropped as
-                // unparseable, which is how a mismatched Jc/S/H set tells itself apart
-                // from a server that is simply not there.
                 reportNativeLog()
                 throw AwgRuntimeException(
                     "Сервер AmneziaWG не ответил на рукопожатие за " +
@@ -207,13 +160,6 @@ class AwgEngine(
         }
     }
 
-    /**
-     * The junk the AmneziaWG layer adds, in the terms that matter for size.
-     *
-     * s1/s2 pad the handshake, which is why a mismatched pair fails to connect at all.
-     * s4 pads every transport packet, so it eats into what the MTU allows and is the one
-     * that turns "connects, then stops" into an explanation rather than a mystery.
-     */
     private fun describeObfuscation(prepared: PreparedAwgProfile): String = prepared.awg.run {
         val parts = buildList {
             if (jc > 0) add("jc=$jc")
@@ -221,10 +167,6 @@ class AwgEngine(
             if (s2 > 0) add("s2=$s2")
             if (s3 > 0) add("s3=$s3")
             if (s4 > 0) add("s4=$s4 (в каждом пакете)")
-            // The h-params are what stop a TRANSPORT packet from announcing itself as
-            // WireGuard. Named individually because their absence is the finding: with
-            // only jc/s1/s2 the handshake is disguised and everything after it is not,
-            // which is a tunnel that connects and then gets shut down mid-stream.
             listOf("h1" to h1, "h2" to h2, "h3" to h3, "h4" to h4).forEach { (name, value) ->
                 if (value.isNotBlank()) add("$name=$value")
             }
@@ -238,25 +180,15 @@ class AwgEngine(
         }
     }
 
-    /** UAPI reports one `last_handshake_time_sec` per peer; 0 means "never". */
     private fun hasHandshake(config: String?): Boolean =
         config?.lineSequence()?.any { line ->
             line.startsWith(HANDSHAKE_KEY) &&
                 (line.substringAfter('=').trim().toLongOrNull() ?: 0L) > 0L
         } ?: false
 
-    /**
-     * Copies the core's log into the app's, prefixed so it is obvious whose lines these
-     * are. Never throws and never reports its own absence: on a ROM that withholds logcat
-     * the correct outcome is the failure message alone, not a second failure about it.
-     */
     private fun reportNativeLog() {
         val lines = runCatching { nativeLog() }.getOrDefault(emptyList())
         if (lines.isEmpty()) {
-            // Silence here is itself a finding and must not read as "nothing went
-            // wrong". The library reports through the Android log, which an ordinary app
-            // cannot read on several vendor ROMs, the devices where this
-            // matters most.
             onProgress("AmneziaWG: лог ядра недоступен на этой прошивке")
             return
         }
@@ -301,20 +233,9 @@ class AwgEngine(
     private companion object {
         const val MAX_NETWORK_ACQUIRE_ATTEMPTS = 3
 
-        /**
-         * WireGuard's own budget, and it must not be undercut.
-         *
-         * The protocol retries an initiation every 5 seconds and gives up at 90
-         * (RekeyAttemptTime), so anything shorter calls a handshake dead while the tunnel
-         * is still legitimately trying. Giving up early is worse than waiting: tearing the
-         * session down opens a new socket on a new source port, so a server that is itself
-         * initiating at a stale endpoint sees the address move again and the handshake can
-         * never land.
-         */
         const val HANDSHAKE_TIMEOUT_MS = 95_000L
         const val HANDSHAKE_POLL_MS = 250L
 
-        /** How often the wait reports itself, so a long one is not mistaken for a hang. */
         const val HANDSHAKE_NOTICE_MS = 15_000L
         const val HANDSHAKE_KEY = "last_handshake_time_sec="
     }

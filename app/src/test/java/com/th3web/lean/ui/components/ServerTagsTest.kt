@@ -14,20 +14,9 @@ import com.th3web.lean.data.model.RealitySettings
 import com.th3web.lean.data.model.TlsSettings
 import com.th3web.lean.data.model.TransportSettings
 
-/**
- * The point of the tag rework: every server answers the SAME three questions in the same
- * order. The old scheme emitted one arbitrary follow-up per protocol — REALITY for a
- * Reality VLESS but WS for a WebSocket one, the cipher for Shadowsocks, nothing for a
- * plain VMess — which is what testers meant by "иногда написан тип транспорта, а иногда
- * уровень защиты". These tests pin the consistency rather than the exact words.
- *
- * Robolectric because [tagsFor] reads [com.th3web.lean.ui.theme.LeanColors] for the tag
- * inks, and those are Compose snapshot state.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ServerTagsTest {
-
     private fun vless(tls: TlsSettings? = null, transport: TransportSettings? = null) =
         Outbound.Vless(server = "v.example.com", serverPort = 443, uuid = "u", tls = tls, transport = transport)
 
@@ -48,7 +37,7 @@ class ServerTagsTest {
     )
 
     @Test
-    fun `every outbound states all three kinds exactly once`() {
+    fun everyOutboundStatesAllThreeKindsExactlyOnce() {
         for (o in everyOutbound) {
             val kinds = tagsFor(o).map { it.kind }
             assertEquals(
@@ -60,8 +49,7 @@ class ServerTagsTest {
     }
 
     @Test
-    fun `no tag carries a decorative emoji marker`() {
-        // The 🛡/⚡ prefixes duplicated the protocol name and read as decoration at tag size.
+    fun noTagCarriesADecorativeEmojiMarker() {
         for (o in everyOutbound) {
             for (tag in tagsFor(o)) {
                 assertTrue(
@@ -73,8 +61,7 @@ class ServerTagsTest {
     }
 
     @Test
-    fun `a reality node over websocket states BOTH facts`() {
-        // The exact case the old code could not express: it emitted REALITY and dropped WS.
+    fun aRealityNodeOverWebsocketStatesBOTHFacts() {
         val tags = tagsFor(
             vless(
                 tls = TlsSettings(enabled = true, reality = RealitySettings(publicKey = "k", shortId = "s")),
@@ -86,13 +73,13 @@ class ServerTagsTest {
     }
 
     @Test
-    fun `a plain node names its transport instead of leaving it blank`() {
+    fun aPlainNodeNamesItsTransportInsteadOfLeavingItBlank() {
         assertEquals("TCP", tagsFor(vless()).first { it.kind == TagKind.Transport }.label)
         assertEquals("NONE", tagsFor(vless()).first { it.kind == TagKind.Security }.label)
     }
 
     @Test
-    fun `amnezia obfuscation is surfaced on the transport axis`() {
+    fun amneziaObfuscationIsSurfacedOnTheTransportAxis() {
         val awg = Outbound.WireGuard(
             server = "w.example.com", serverPort = 51820,
             privateKey = "priv", peerPublicKey = "pub", localAddresses = listOf("10.0.0.2/32"),
@@ -101,10 +88,8 @@ class ServerTagsTest {
         assertEquals("UDP · AWG", tagsFor(awg).first { it.kind == TagKind.Transport }.label)
     }
 
-    // ---- the «Плашки» filter ----
-
     @Test
-    fun `flags select exactly the kinds they name`() {
+    fun flagsSelectExactlyTheKindsTheyName() {
         assertEquals(setOf(TagKind.Protocol), keptTagKinds("p"))
         assertEquals(setOf(TagKind.Security, TagKind.Transport), keptTagKinds("st"))
         assertEquals(
@@ -114,15 +99,13 @@ class ServerTagsTest {
     }
 
     @Test
-    fun `normalisation orders the flags and drops junk`() {
+    fun normalisationOrdersTheFlagsAndDropsJunk() {
         assertEquals("pst", AppearanceNorm.serverTagKinds("tsp"))
         assertEquals("pt", AppearanceNorm.serverTagKinds("TPx"))
     }
 
     @Test
-    fun `a value that would keep nothing falls back to the default`() {
-        // Blanking every row while «Теги протоколов» still reads ON is indistinguishable
-        // from a bug, so an empty selection is not a reachable state.
+    fun aValueThatWouldKeepNothingFallsBackToTheDefault() {
         assertEquals(SettingsDefaults.SERVER_TAG_KINDS, AppearanceNorm.serverTagKinds(""))
         assertEquals(SettingsDefaults.SERVER_TAG_KINDS, AppearanceNorm.serverTagKinds("xyz"))
         assertEquals(SettingsDefaults.SERVER_TAG_KINDS, AppearanceNorm.serverTagKinds(null))

@@ -8,7 +8,7 @@ import org.junit.Test
 
 class DefaultNetworkStateTest {
     @Test
-    fun `late loss of old network keeps replacement current`() {
+    fun lateLossOfOldNetworkKeepsReplacementCurrent() {
         val state = DefaultNetworkState()
 
         assertTrue(state.available(handle = 10, interfaceName = "wlan0"))
@@ -19,7 +19,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `duplicate callbacks do not report another handover`() {
+    fun duplicateCallbacksDoNotReportAnotherHandover() {
         val state = DefaultNetworkState()
 
         assertTrue(state.available(handle = 10, interfaceName = "wlan0"))
@@ -27,16 +27,8 @@ class DefaultNetworkStateTest {
         assertFalse(state.available(handle = 10, interfaceName = "wlan0"))
     }
 
-    /**
-     * The outage this class was rewritten for. A phone that never leaves LTE still changes
-     * address — re-attach, prefix rotation, a renewed lease — and the Network object and
-     * interface name stay exactly the same. Read as a duplicate, nothing was reset, and
-     * every socket the core held stayed bound to an address that no longer existed: no
-     * traffic in either direction, state still «подключено», and no way out but a manual
-     * reconnect.
-     */
     @Test
-    fun `losing the address on the same interface is a handover`() {
+    fun losingTheAddressOnTheSameInterfaceIsAHandover() {
         val state = DefaultNetworkState()
 
         assertTrue(
@@ -52,13 +44,8 @@ class DefaultNetworkStateTest {
         )
     }
 
-    /**
-     * Gaining one is not. Android announces addresses in stages — IPv4 first, IPv6 a
-     * moment later — and resetting every connection at each stage would break bring-up for
-     * no reason at all.
-     */
     @Test
-    fun `gaining an address is not a handover`() {
+    fun gainingAnAddressIsNotAHandover() {
         val state = DefaultNetworkState()
 
         assertTrue(state.available(20, "rmnet_data0", setOf("10.2.3.4")))
@@ -70,9 +57,8 @@ class DefaultNetworkStateTest {
         )
     }
 
-    /** Link properties with no addresses at all means "not reported", never "all gone". */
     @Test
-    fun `an empty address list is not read as a loss`() {
+    fun anEmptyAddressListIsNotReadAsALoss() {
         val state = DefaultNetworkState()
 
         assertTrue(state.available(20, "rmnet_data0", setOf("10.2.3.4")))
@@ -85,7 +71,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `new handle on same interface is a real handover`() {
+    fun newHandleOnSameInterfaceIsARealHandover() {
         val state = DefaultNetworkState()
 
         assertTrue(state.available(handle = 10, interfaceName = "wlan0"))
@@ -95,7 +81,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `loss of current network clears state once`() {
+    fun lossOfCurrentNetworkClearsStateOnce() {
         val state = DefaultNetworkState()
         state.available(handle = 10, interfaceName = "wlan0")
 
@@ -105,7 +91,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `clear resets current state`() {
+    fun clearResetsCurrentState() {
         val state = DefaultNetworkState()
         state.available(handle = 10, interfaceName = "wlan0")
 
@@ -115,7 +101,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `registration follows supported API boundaries`() {
+    fun registrationFollowsSupportedAPIBoundaries() {
         assertEquals(DefaultNetworkRegistration.DEFAULT, defaultNetworkRegistration(24))
         assertEquals(DefaultNetworkRegistration.DEFAULT_WITH_HANDLER, defaultNetworkRegistration(26))
         assertEquals(DefaultNetworkRegistration.DEFAULT_WITH_HANDLER, defaultNetworkRegistration(27))
@@ -125,7 +111,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `first network is initial and replacement is handover`() {
+    fun firstNetworkIsInitialAndReplacementIsHandover() {
         val state = DefaultNetworkState()
 
         assertEquals(
@@ -145,19 +131,8 @@ class DefaultNetworkStateTest {
         )
     }
 
-    /**
-     * The break-before-make case, and the one that mattered in practice: Wi-Fi drops
-     * first, LTE arrives a moment later.
-     *
-     * This used to report Initial, because `lost()` cleared the only record of where we
-     * had been. Only Handover triggers resetAllConnections, so the core kept using
-     * sockets bound to the dead interface and every write failed with "network is
-     * unreachable" while the UI still said «подключено». Make-before-break (both up at
-     * once) always reported Handover correctly, which is why switching networks by hand
-     * looked fine.
-     */
     @Test
-    fun `network lost then replaced is a handover, not a first connection`() {
+    fun networkLostThenReplacedIsAHandoverNotAFirstConnection() {
         val state = DefaultNetworkState()
         state.update(handle = 10, interfaceName = "wlan0")
 
@@ -172,10 +147,8 @@ class DefaultNetworkStateTest {
         )
     }
 
-    /** Re-appearing as the SAME network after a loss is still a handover: the interface
-     * went down, so anything bound to it is dead regardless of the key matching. */
     @Test
-    fun `same network returning after a loss is still a handover`() {
+    fun sameNetworkReturningAfterALossIsStillAHandover() {
         val state = DefaultNetworkState()
         state.update(handle = 10, interfaceName = "wlan0")
         state.lost(handle = 10)
@@ -189,9 +162,8 @@ class DefaultNetworkStateTest {
         )
     }
 
-    /** A genuinely first network after an explicit clear must NOT look like a handover. */
     @Test
-    fun `clear forgets the lost network too`() {
+    fun clearForgetsTheLostNetworkToo() {
         val state = DefaultNetworkState()
         state.update(handle = 10, interfaceName = "wlan0")
         state.lost(handle = 10)
@@ -205,7 +177,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `callbacks from a closed registration cannot enter a new session`() {
+    fun callbacksFromAClosedRegistrationCannotEnterANewSession() {
         val gate = DefaultNetworkCallbackGate()
         val first = gate.open()
 
@@ -217,7 +189,7 @@ class DefaultNetworkStateTest {
     }
 
     @Test
-    fun `closing stale registration does not close current session`() {
+    fun closingStaleRegistrationDoesNotCloseCurrentSession() {
         val gate = DefaultNetworkCallbackGate()
         val first = gate.open()
         val second = gate.open()

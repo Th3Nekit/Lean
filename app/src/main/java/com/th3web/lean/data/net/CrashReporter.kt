@@ -60,11 +60,6 @@ object CrashReporter {
             }.getOrDefault(ManualDiagnosticsResult.Failed)
         }
 
-    /**
-     * Opens the report's connection on the physical network when there is one, and the
-     * ordinary way when there is not. Never throws: failing to find the network under the
-     * tunnel must degrade to an ordinary connection, not to no report at all.
-     */
     private fun openOffTunnel(context: Context): (java.net.URL) -> java.net.URLConnection {
         val network = PhysicalNetwork.find(context) ?: return java.net.URL::openConnection
         return { url -> runCatching { network.openConnection(url) }.getOrElse { url.openConnection() } }
@@ -89,10 +84,6 @@ object CrashReporter {
         val consent = CrashConsentController(store, scheduler)
         val factory = CrashPayloadFactory(
             appVersion = { BuildConfig.VERSION_NAME },
-            // The app's own narration first and in full, then the core's tail. They share
-            // one capped buffer and are nothing alike in volume, a busy core writes
-            // thousands of lines an hour, the app a handful, so the core's output alone
-            // fills a report without saying what the app thought it was doing.
             logs = { CoreManager.ownLog() + CoreManager.logs.value },
         )
         val installer = CrashHandlerInstaller(

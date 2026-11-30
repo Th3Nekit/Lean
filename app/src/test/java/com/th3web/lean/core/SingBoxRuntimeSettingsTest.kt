@@ -18,7 +18,6 @@ import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 
 class SingBoxRuntimeSettingsTest {
-
     @Test
     fun tunStackAndMtuAreAppliedAndNormalized() {
         val custom = config(Settings(tunStack = "system", tunMtu = 1_420))
@@ -74,10 +73,6 @@ class SingBoxRuntimeSettingsTest {
         assertNotNull(fakeServer)
         assertEquals("fakeip", fakeServer!!.string("type"))
         assertEquals("198.18.0.0/15", fakeServer.string("inet4_range"))
-        // Both ranges are declared like the reference client does. The typed fakeip
-        // server takes only these two fields, so what keeps the v6 half out of a
-        // v4-only TUN is the DNS module's own strategy: A-only until IPv6 is on, so
-        // no AAAA is answered and no fc00::/18 address is ever minted.
         assertEquals("fc00::/18", fakeServer.string("inet6_range"))
         assertEquals("ipv4_only", enabled.dnsStrategy())
         assertEquals("prefer_ipv4", config(Settings(fakeDns = true, ipv6 = true)).dnsStrategy())
@@ -87,11 +82,6 @@ class SingBoxRuntimeSettingsTest {
         assertEquals(listOf("tun-in"), fakeRule!!.array("inbound").map { it.jsonPrimitive.content })
         assertTrue(fakeRule.boolean("disable_cache"))
 
-        // The fake-IP table is never written to cache.db any more: it was the busiest
-        // writer into that bbolt file, and a mid-write kill left it corrupt enough that
-        // the core panicked on every later start ("misplaced bucket header:
-        // fakeip_address -> fakeip_metadata") — no server worked again until app data
-        // was wiped.
         assertNull(enabled["experimental"]!!.jsonObject["cache_file"]!!.jsonObject["store_fakeip"])
 
         val disabled = config(Settings(fakeDns = false))
@@ -108,10 +98,6 @@ class SingBoxRuntimeSettingsTest {
         val fakeIndex = rules.indexOfFirst { it.string("server") == "dns-fake" }
         assertTrue(guardIndex >= 0)
         assertTrue(fakeIndex >= 0)
-        // Order is the whole point: the fakeip transport answers A/AAAA and errors on
-        // everything else, so an HTTPS/SVCB query reaching it fails outright. Browsers
-        // ask for the HTTPS record of nearly every host, which is why the field logs are
-        // solid walls of "only IP queries are supported by fakeip" and pages crawled.
         assertTrue(guardIndex < fakeIndex)
 
         val guard = rules[guardIndex]
@@ -120,13 +106,8 @@ class SingBoxRuntimeSettingsTest {
             listOf("HTTPS", "SVCB"),
             guard.array("query_type").map { it.jsonPrimitive.content },
         )
-        // NOERROR with no answer says "this name has no HTTPS record", which sends the
-        // client straight to A/AAAA. NXDOMAIN would deny the name itself and a reject
-        // (SERVFAIL) would invite retries.
         assertEquals("NOERROR", guard.string("rcode"))
 
-        // With fake DNS off the query resolves normally through dns-remote, so Encrypted
-        // Client Hello keeps working for anyone who turned the toggle off.
         assertFalse(config(Settings(fakeDns = false)).dnsRules().any { it.string("action") == "predefined" })
     }
 
@@ -174,13 +155,6 @@ class SingBoxRuntimeSettingsTest {
         )
     }
 
-    /**
-     * «TUN | Прокси | TUN + Прокси».
-     *
-     * Proxy-only must emit NO tun inbound: the core asks the platform to open a TUN when
-     * it starts that inbound, so its absence is the entire mechanism by which nothing is
-     * captured system-wide and VpnService.establish never runs.
-     */
     @Test
     fun serviceModeDecidesWhichInboundsExist() {
         fun inbounds(mode: String, allowLan: Boolean = false) =
@@ -195,8 +169,6 @@ class SingBoxRuntimeSettingsTest {
         assertFalse(proxyOnly.any { it.string("type") == "tun" })
         val listener = proxyOnly.single { it.string("tag") == "proxy-in" }
         assertEquals("mixed", listener.string("type"))
-        // Loopback unless the user opens it deliberately — on 0.0.0.0 this is an open
-        // proxy for the whole Wi-Fi.
         assertEquals("127.0.0.1", listener.string("listen"))
         assertEquals(2080, listener["listen_port"]!!.jsonPrimitive.int)
 

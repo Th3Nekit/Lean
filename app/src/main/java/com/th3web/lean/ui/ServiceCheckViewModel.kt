@@ -13,15 +13,7 @@ import com.th3web.lean.core.CoreManager
 import com.th3web.lean.core.VpnState
 import com.th3web.lean.data.net.ServiceCheck
 
-/**
- * Drives «Что работает сейчас».
- *
- * Results are published one at a time as they land, because the probes are the slow part:
- * ten services over a mobile link take a few seconds, and filling the list progressively
- * is the difference between a screen that is working and a screen that looks stuck.
- */
 class ServiceCheckViewModel : ViewModel() {
-
     private val app get() = LeanApp.instance
 
     private val _results = MutableStateFlow<List<ServiceCheck.Status>>(emptyList())
@@ -30,13 +22,11 @@ class ServiceCheckViewModel : ViewModel() {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
 
-    /** Whether the run was made with a tunnel up, which decides what the rows can claim. */
     private val _hadTunnel = MutableStateFlow(false)
     val hadTunnel: StateFlow<Boolean> = _hadTunnel.asStateFlow()
 
     private var job: Job? = null
 
-    /** Services still waiting for a verdict, for the row placeholders. */
     val pending: StateFlow<Set<String>> get() = _pending.asStateFlow()
     private val _pending = MutableStateFlow<Set<String>>(emptySet())
 
@@ -51,8 +41,6 @@ class ServiceCheckViewModel : ViewModel() {
             try {
                 ServiceCheck.checkAll(app) { status ->
                     _results.update { current ->
-                        // Keep the declared order rather than arrival order: a list that
-                        // reshuffles while it fills is unreadable.
                         (current + status).sortedBy { entry ->
                             ServiceCheck.services.indexOfFirst { it.id == entry.service.id }
                         }
@@ -73,7 +61,6 @@ class ServiceCheckViewModel : ViewModel() {
         _pending.value = emptySet()
     }
 
-    /** "8 из 10 работают", and how many of those only because of the tunnel. */
     val summary: Summary
         get() {
             val all = _results.value

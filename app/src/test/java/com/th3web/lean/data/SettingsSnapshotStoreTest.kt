@@ -12,9 +12,8 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SettingsSnapshotStoreTest {
-
     @Test
-    fun `startup snapshot round-trips without DataStore`() {
+    fun startupSnapshotRoundtripsWithoutDataStore() {
         val context = RuntimeEnvironment.getApplication()
         val store = SettingsSnapshotStore(context, "settings-startup-${UUID.randomUUID()}")
         val expected = Settings(
@@ -31,7 +30,7 @@ class SettingsSnapshotStoreTest {
     }
 
     @Test
-    fun `startup snapshot round-trips the appearance block`() {
+    fun startupSnapshotRoundtripsTheAppearanceBlock() {
         val context = RuntimeEnvironment.getApplication()
         val store = SettingsSnapshotStore(context, "settings-startup-${UUID.randomUUID()}")
         val expected = Settings(
@@ -51,14 +50,8 @@ class SettingsSnapshotStoreTest {
         assertEquals(expected, store.load())
     }
 
-    /**
-     * The mirror is the first-frame source of truth, and it is read through a
-     * `runCatching{}.getOrDefault(Settings())`. An appearance field WITHOUT a Kotlin
-     * default would make this decode throw, the catch would swallow it, and every
-     * install would fall back to all-defaults forever — silently, on every launch.
-     */
     @Test
-    fun `a snapshot written before the appearance block still loads`() {
+    fun aSnapshotWrittenBeforeTheAppearanceBlockStillLoads() {
         val decoded = Serialization.json.decodeFromString<Settings>("""{"themeMode":"amoled"}""")
 
         assertEquals("amoled", decoded.themeMode)
@@ -69,7 +62,7 @@ class SettingsSnapshotStoreTest {
     }
 
     @Test
-    fun `corrupt startup snapshot fails closed to defaults`() {
+    fun corruptStartupSnapshotFailsClosedToDefaults() {
         val context = RuntimeEnvironment.getApplication()
         val name = "settings-startup-${UUID.randomUUID()}"
         context.getSharedPreferences(name, 0)
@@ -81,7 +74,7 @@ class SettingsSnapshotStoreTest {
     }
 
     @Test
-    fun `legacy restore changes only fields that were present in backup`() {
+    fun legacyRestoreChangesOnlyFieldsThatWerePresentInBackup() {
         val current = Settings(
             remoteDns = "https://current.example/dns-query",
             pingUrl = "https://current.example/generate_204",
@@ -107,7 +100,7 @@ class SettingsSnapshotStoreTest {
     }
 
     @Test
-    fun `current full backup still replaces every setting`() {
+    fun currentFullBackupStillReplacesEverySetting() {
         val current = Settings(themeMode = "light", checkAppUpdates = false)
         val imported = Settings(themeMode = "amoled", checkAppUpdates = true)
 

@@ -20,13 +20,6 @@ import com.th3web.lean.ui.screen.rememberLook
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.tr
 
-/**
- * «Форма и плотность», the corner ladder, the row rhythm, and how visible the structure is.
- *
- * Every knob here is a closed set of hand-authored values, not a multiplier. The corner
- * ladder in particular is five separate tables: it obeys a concentricity law (an inner
- * radius is its outer minus the gap between them) that a uniform scale breaks at both ends.
- */
 @Composable
 fun AppearanceShapeScreen(onBack: () -> Unit) {
     val repo = LeanApp.instance.settings

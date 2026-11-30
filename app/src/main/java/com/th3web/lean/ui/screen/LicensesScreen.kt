@@ -38,13 +38,6 @@ import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.theme.leanBackground
 import com.th3web.lean.ui.tr
 
-/**
- * One bundled licence: what it covers, and the asset holding its text.
- *
- * The texts ship inside the APK because the licences require it. GPL-3.0 asks that a
- * copy travel with the program, and BSD asks for the notice to be reproduced in
- * redistributions; a link to a repository is not that.
- */
 private data class BundledLicense(
     val component: String,
     val author: String,

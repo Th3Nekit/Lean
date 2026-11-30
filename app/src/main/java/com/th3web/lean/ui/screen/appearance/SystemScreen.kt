@@ -64,10 +64,6 @@ import com.th3web.lean.ui.screen.AppearanceEditor
 import com.th3web.lean.ui.theme.BackgroundImage
 import com.th3web.lean.ui.tr
 
-/**
- * «Фон и система», the canvas behind everything, the two bars the OS draws, the launcher
- * icon, and the two long-plumbed settings that never had a control.
- */
 @Composable
 fun AppearanceSystemScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val repo = LeanApp.instance.settings
@@ -115,11 +111,6 @@ fun AppearanceSystemScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
         }
 
         LeanSectionLabel(tr("Иконка приложения"))
-        // Columns are computed from the width actually available, not fixed. A single Row
-        // clipped everything past the screen edge as variants were added, and the fixed
-        // four-per-row that replaced it wasted half the width on a phone that fits six.
-        // Tiles then take an equal share of the row, so the grid is flush with the content
-        // on both sides at any width or font scale.
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
             val gap = 12.dp
             val columns = ((maxWidth + gap) / (MinTileSize + gap))
@@ -131,15 +122,6 @@ fun AppearanceSystemScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                         row.forEach { (key, nameRu) ->
                             Box(Modifier.weight(1f)) {
                                 AppIconTile(key, tr(nameRu), settings.appIcon == key) {
-                                    // Persist first, then re-point the single enabled
-                                    // launcher alias (new one first, then the rest off),
-                                    // the known-disruptive op: the icon may blink and some
-                                    // launchers reset its spot. Run on IO: AppIcon.apply
-                                    // makes synchronous PackageManager binder calls and is
-                                    // not itself suspend, so it would otherwise run on Main
-                                    // after setAppIcon resumes there. Not routed through the
-                                    // appearance editor: the launcher icon is not part of a
-                                    // saved look.
                                     scope.launch(Dispatchers.IO) {
                                         repo.setAppIcon(key)
                                         AppIcon.apply(context, key)
@@ -147,8 +129,6 @@ fun AppearanceSystemScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                                 }
                             }
                         }
-                        // Keeps a short last row aligned with the ones above it instead of
-                        // letting its tiles stretch to fill the width.
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
@@ -166,12 +146,6 @@ fun AppearanceSystemScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     }
 }
 
-/**
- * One launcher-icon variant as a round plate with its name underneath.
- *
- * The plates are not themed: a launcher icon never follows the in-app look, so
- * showing it in the current accent would promise something the home screen will not do.
- */
 @Composable
 private fun AppIconTile(key: String, label: String, selected: Boolean, onClick: () -> Unit) {
     val art = appIconPreview(key)
@@ -182,9 +156,6 @@ private fun AppIconTile(key: String, label: String, selected: Boolean, onClick: 
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // The artwork fills the tile edge to edge, because that is the icon, the pack
-        // ships finished squares, so a launcher shows exactly this under its own mask.
-        // Nothing to centre and no plate to show through.
         Image(
             painter = painterResource(art),
             contentDescription = null,
@@ -207,33 +178,16 @@ private fun AppIconTile(key: String, label: String, selected: Boolean, onClick: 
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            // Pinned to the tile's width: a label free to grow at «Размер текста» 120
-            // would push the row past the screen edge, and a tile is what identifies the
-            // variant anyway.
             modifier = Modifier.fillMaxWidth(),
         )
     }
 }
 
-/** Smallest a tile may get before the grid drops a column. */
 private val MinTileSize = 52.dp
 
 private val BG_STYLES = listOf("flat", "vignette", "gradient", "grain", "image")
 private val SYSBAR_INKS = listOf("auto", "light", "dark")
 
-/**
- * «Картинка», pick a background, and choose how strongly it is scrimmed.
- *
- * The picked image is copied into app-private storage by [BackgroundImage] rather than
- * referenced by its URI: a picker grant does not survive a reboot unless persisted, and
- * the source file can be deleted or moved, both of which would look like the background
- * silently vanishing.
- *
- * The dim slider is not decoration. Everything above the canvas, the tonal surface
- * ladder, the hairlines, the text, is designed against a flat colour; over a bright
- * photo it stops separating. The scrim is what keeps the interface readable, which is
- * why its range is clamped rather than free (see AppearanceRanges.BG_IMAGE_DIM_MIN).
- */
 @Composable
 private fun BackgroundImagePicker(settings: Settings, editor: AppearanceEditor) {
     val context = LocalContext.current
@@ -248,8 +202,6 @@ private fun BackgroundImagePicker(settings: Settings, editor: AppearanceEditor) 
     LaunchedEffect(settings.bgImageZoom) { zoomDraft = null }
     LaunchedEffect(settings.glassTint) { glassDraft = null }
     var failed by remember { mutableStateOf(false) }
-    // Re-read from disk when the screen opens: the process may have been restarted since
-    // the image was picked, and the decoded copy lives only in memory.
     LaunchedEffect(Unit) { BackgroundImage.ensureLoaded(context) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->

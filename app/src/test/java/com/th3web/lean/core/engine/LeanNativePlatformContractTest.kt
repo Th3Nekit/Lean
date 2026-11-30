@@ -8,7 +8,7 @@ import org.junit.Test
 
 class LeanNativePlatformContractTest {
     @Test
-    fun `wifi state always contains both ABI fields`() {
+    fun wifiStateAlwaysContainsBothABIFields() {
         assertEquals(",", WifiStateFormatter.format(null, null))
         assertEquals("LeanNet,", WifiStateFormatter.format("\"LeanNet\"", null))
         assertEquals(",00:11:22:33:44:55", WifiStateFormatter.format(null, "00:11:22:33:44:55"))
@@ -19,7 +19,7 @@ class LeanNativePlatformContractTest {
     }
 
     @Test
-    fun `process delegate always routes callbacks to latest service`() {
+    fun processDelegateAlwaysRoutesCallbacksToLatestService() {
         val first = RecordingService()
         val second = RecordingService()
 
@@ -36,7 +36,7 @@ class LeanNativePlatformContractTest {
     }
 
     @Test
-    fun `uninstalling stale service keeps current process delegate`() {
+    fun uninstallingStaleServiceKeepsCurrentProcessDelegate() {
         val first = RecordingService()
         val second = RecordingService()
 

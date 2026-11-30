@@ -11,6 +11,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +45,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,13 +64,20 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.th3web.lean.BuildConfig
 import com.th3web.lean.LeanApp
 import com.th3web.lean.R
 import com.th3web.lean.core.AppIcon
+import androidx.compose.ui.text.style.TextAlign
+import com.th3web.lean.core.CoreManager
+import com.th3web.lean.core.NetworkRule
 import com.th3web.lean.core.SingBoxConfig
+import com.th3web.lean.core.TravelPreset
 import com.th3web.lean.core.VpnState
+import com.th3web.lean.core.VpnVisibility
 import com.th3web.lean.data.AppearanceProfile
 import com.th3web.lean.data.AppearancePresets
 import com.th3web.lean.data.AppearanceRanges
@@ -74,7 +85,14 @@ import com.th3web.lean.data.ClientSpoof
 import com.th3web.lean.data.NamedAppearance
 import com.th3web.lean.data.decodeAppearance
 import com.th3web.lean.data.encode
+import com.th3web.lean.data.SettingsSnapshotStore
 import com.th3web.lean.data.net.CrashReporter
+import com.th3web.lean.data.net.LoadCheck
+import com.th3web.lean.data.model.Profile
+import com.th3web.lean.ui.components.LeanBadge
+import com.th3web.lean.ui.theme.LeanType
+import com.th3web.lean.ui.theme.leanGlass
+import com.th3web.lean.data.net.PhysicalNetwork
 import com.th3web.lean.data.net.Pinger
 import com.th3web.lean.data.net.UpdateChecker
 import com.th3web.lean.data.RoutingMode
@@ -82,7 +100,10 @@ import com.th3web.lean.data.Settings
 import com.th3web.lean.data.SettingsDefaults
 import com.th3web.lean.data.SettingsRepository
 import com.th3web.lean.data.toAppearanceProfile
+import com.th3web.lean.ui.NewFeature
+import com.th3web.lean.ui.NewFeatures
 import com.th3web.lean.ui.Routes
+import com.th3web.lean.ui.rememberNew
 import com.th3web.lean.ui.SETTINGS_RUNTIME_VERSION
 import com.th3web.lean.ui.components.rememberLeanClipboard
 import com.th3web.lean.ui.openUrl
@@ -120,15 +141,6 @@ import com.th3web.lean.ui.theme.motionAllowed
 import com.th3web.lean.ui.theme.rememberNightWindow
 import com.th3web.lean.ui.theme.rememberWallpaperSeed
 
-/**
- * Shared push-screen scaffold, `internal` so sibling screens (BackupScreen, the nine
- * «Оформление» screens) reuse it.
- *
- * [header] renders between the app bar and the scrolling column, i.e. pinned: the
- * «Витрина» has to stay visible while the user scrolls past the knob that moves it,
- * otherwise the live preview previews nothing. It defaults to null, so every other hub
- * lays out exactly as before.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HubScaffold(
@@ -146,8 +158,6 @@ internal fun HubScaffold(
                         LeanIconImage(LeanIcon.Back, tint = LeanColors.TextPrimary, modifier = Modifier.size(22.dp))
                     }
                 },
-                // No fontWeight parameter: it would outrank titleLarge's own weight and so
-                // silently ignore «Жирность». titleLarge is already bold.
                 title = { Text(title) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = LeanColors.Background,
@@ -163,9 +173,6 @@ internal fun HubScaffold(
             header?.invoke()
             Column(
                 modifier = Modifier
-                    // weight, not fillMaxSize: the scrolling column takes whatever the
-                    // header left. With no header that is the whole viewport, i.e. exactly
-                    // the previous layout.
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
@@ -178,14 +185,6 @@ internal fun HubScaffold(
     }
 }
 
-/**
- * The root of «Оформление»: the pinned showcase, the preset carousel, the theme decisions
- * that belong at the top level, and the doors into the nine detail screens.
- *
- * Everything narrower than "which look am I wearing" lives one push away,.
- * This screen is a `Column(verticalScroll)` (it composes its whole content eagerly) so
- * sixty knobs here would be sixty knobs measured on every frame of a scroll.
- */
 @Composable
 fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val repo = LeanApp.instance.settings
@@ -194,9 +193,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val editor = rememberAppearanceEditor(settings)
     val look = rememberLook(settings)
     val systemDark = isSystemInDarkTheme()
-    // Structural equality against the applied look, not the stored label: a fresh install
-    // wears «Сталь·Ночь» while the label still says "custom", and after any single knob the
-    // profile stops matching whatever preset the label names.
     val activeProfile = remember(settings) { settings.toAppearanceProfile() }
 
     var showCustomColor by remember { mutableStateOf(false) }
@@ -237,11 +233,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 )
             }
         }
-        // Both interactions are load-bearing here, not just the long-press: a plain tap
-        // on any card (built-in or saved) already calls applyAppearance and is how a
-        // saved look gets restored, but that was never said out loud, only the
-        // secondary long-press action was, so "how do I get my saved look back" read as
-        // a missing feature rather than an undocumented tap.
         KnobHint(tr("Сейчас: %s. Тап — применить. Долгий тап по своему образу — переименовать или удалить.").format(presetLabel(settings)))
 
         Spacer(Modifier.height(14.dp))
@@ -264,8 +255,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             THEME_MODES.indexOf(settings.themeMode).coerceAtLeast(0),
         ) { i -> editor.edit { setThemeMode(THEME_MODES[i]) } }
 
-        // The two AMOLED knobs only exist on the AMOLED canvas, including when the night
-        // schedule is what put us there, which is why this asks the resolved look.
         if (look.spec.amoled) {
             KnobSegments(
                 tr("Глубина чёрного"),
@@ -311,8 +300,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
         }
 
         LeanSectionLabel(tr("Цвет акцента"))
-        // The chroma clamp is part of the answer: without it the row would highlight, and
-        // the caption would name, a colour more saturated than the app will draw.
         val currentAccent = LeanAccents.resolve(settings.accentColor, settings.accentChroma)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -330,8 +317,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            // A synthesised accent's nameRu is its "#RRGGBB"; tr() returns an unknown key
-            // verbatim, so the hex prints itself and needs no EN pair.
             tr(currentAccent.nameRu),
             color = LeanColors.TextTertiary,
             style = MaterialTheme.typography.labelMedium,
@@ -348,7 +333,13 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             LeanDivider()
             LeanNavItem(LeanIcon.Power, LeanColors.Accent, tr("Главный экран"), subtitle = tr("Кнопка подключения, трафик, блоки")) { onNavigate(Routes.APPEARANCE_HOME) }
             LeanDivider()
-            LeanNavItem(LeanIcon.Servers, LeanColors.Blue, tr("Список серверов"), subtitle = tr("Пинг, теги, выделение")) { onNavigate(Routes.APPEARANCE_SERVERS) }
+            LeanNavItem(
+                LeanIcon.Servers,
+                LeanColors.Blue,
+                tr("Список серверов"),
+                subtitle = tr("Пинг, теги, выделение"),
+                isNew = NewFeatures.isNew(NewFeature.SUBSCRIPTION_NOTES),
+            ) { onNavigate(Routes.APPEARANCE_SERVERS) }
             LeanDivider()
             LeanNavItem(LeanIcon.Pulse, LeanColors.Ember, tr("Движение"), subtitle = tr("Анимации, переходы, вибро-отклик")) { onNavigate(Routes.APPEARANCE_MOTION) }
             LeanDivider()
@@ -397,11 +388,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             onConfirm = { name ->
                 val saved = NamedAppearance(name, activeProfile)
                 scope.launch {
-                    // takeLast, not take: the repository caps the library at
-                    // CUSTOM_PRESET_MAX by keeping the first entries, so an eleventh save
-                    // appended at the end would be dropped on write and the button would
-                    // silently do nothing at exactly 10/10. Rolling the oldest off instead
-                    // is what the recent-accent list already does at its own cap.
                     repo.setCustomPresets(
                         (settings.customPresets.filterNot { it.name == name } + saved)
                             .takeLast(AppearanceRanges.CUSTOM_PRESET_MAX),
@@ -419,11 +405,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             onDismiss = { renamingPreset = null },
             onConfirm = { name ->
                 scope.launch {
-                    // Renaming onto an existing name replaces it rather than producing a
-                    // twin: the carousel keys its cards by name, and LazyRow throws on a
-                    // repeated key, a crash reachable by renaming one saved look to the
-                    // name of another. Same rule as saving, which also overwrites a
-                    // same-named look.
                     repo.setCustomPresets(
                         settings.customPresets
                             .filterNot { it.name == name && it.name != target.name }
@@ -448,10 +429,6 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                     TextButton(onClick = {
                         scope.launch {
                             repo.setCustomPresets(settings.customPresets.filterNot { it.name == target.name })
-                            // The label is what «Сейчас: …» reads. Left pointing at a look
-                            // the user just deleted, the caption keeps naming a card that
-                            // is no longer in the carousel. The applied appearance does
-                            // not change, only the name we claim for it.
                             if (settings.appearancePreset == target.name) {
                                 repo.setAppearancePreset(CUSTOM_PRESET)
                             }
@@ -506,25 +483,17 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     }
 }
 
-/** Segment order of «Тема»; the index is the segment, the string is the stored value. */
 private val THEME_MODES = listOf("dark", "amoled", "light", "system")
 
-/**
- * «Контрастность» as five neutral marks rather than five words. Five translated labels do
- * not fit one row at «Размер текста» 120, and the direction is the only thing they carry.
- */
 private val CONTRAST_LABELS = listOf("−−", "−", "•", "+", "++")
 
-/** Eight tiles have to share the row the seven accents used to have to themselves. */
 private val AccentSwatchSize = 34.dp
 
-/** What the tab currently calls the applied look; "custom" reads as «Свой». */
 private fun presetLabel(s: Settings): String =
     if (s.appearancePreset == CUSTOM_PRESET) tr("Свой") else tr(s.appearancePreset)
 
 private fun clockLabel(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)
 
-/** Name a saved look. Blank is refused rather than silently stored as an unnameable card. */
 @Composable
 private fun PresetNameDialog(
     title: String,
@@ -558,13 +527,6 @@ private fun PresetNameDialog(
 
 private const val PresetNameMax = 40
 
-/**
- * «Код оформления», the look as a paste-able string, both directions.
- *
- * An incoming code is previewed before it is applied and nothing is written until the user
- * confirms: a code is a stranger's fifty numbers, and the alternative is finding out what
- * they did by wearing them.
- */
 @Composable
 private fun AppearanceCodeDialog(
     current: AppearanceProfile,
@@ -632,13 +594,6 @@ private fun AppearanceCodeDialog(
     )
 }
 
-/**
- * A time of day as two sliders instead of an M3 `TimePicker`.
- *
- * The picker is 350dp of dial and does not fit an `AlertDialog`'s text slot at large font
- * scales; two rails do, they need no experimental opt-in, and the draft is dialog-local so
- * nothing is persisted until «Применить».
- */
 @Composable
 private fun MinuteDialog(
     title: String,
@@ -663,7 +618,6 @@ private fun MinuteDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 LeanSlider(
-                    // Five-minute steps: a schedule boundary is never worth 60 tick marks.
                     value = draft % 60 / MinuteStep,
                     onValueChange = { m -> draft = draft / 60 * 60 + m * MinuteStep },
                     onValueChangeFinished = { m -> draft = draft / 60 * 60 + m * MinuteStep },
@@ -681,23 +635,11 @@ private fun MinuteDialog(
 
 private const val MinuteStep = 5
 
-// ── Shared «Оформление» plumbing, used by the hub and the nine push screens ───
-
-/** The stored label of an un-named look. Also what every single-knob write restores. */
 internal const val CUSTOM_PRESET = "custom"
 
-/** A resolved look plus the palette it renders as, what the showcase is drawn from. */
 @Immutable
 internal data class AppearanceLook(val spec: AppearanceSpec, val palette: LeanPalette)
 
-/**
- * Resolve a settings snapshot the way `LeanTheme` resolves the live one.
- *
- * Screens pass either the committed settings or a screen-local draft (a slider under the
- * finger), and get back a look the showcase can draw without publishing anything, which is
- * the only reason a draft can exist at all: `LeanColors` is snapshot state read ~314 times
- * across the app, so a published draft would repaint every screen behind this one.
- */
 @Composable
 internal fun rememberLook(settings: Settings): AppearanceLook {
     val systemDark = isSystemInDarkTheme()
@@ -709,13 +651,6 @@ internal fun rememberLook(settings: Settings): AppearanceLook {
     }
 }
 
-/**
- * The pinned showcase, for [HubScaffold]'s header slot.
- *
- * Renders nothing when «Показывать витрину» is off, not a hidden composable, no state, no
- * frame drivers. The demo state cycles on tap so the reserved sage «Подключено» and the
- * error ink can be judged without raising or breaking a tunnel.
- */
 @Composable
 internal fun AppearanceHeader(
     look: AppearanceLook,
@@ -734,8 +669,6 @@ internal fun AppearanceHeader(
             spec = look.spec,
             scene = scene,
             state = demo,
-            // The caller's gate is "may this screen animate"; the look's own «Анимации»
-            // is folded in by the preview itself.
             animate = motionAllowed(),
             debug = debug,
             onHeroClick = { demo = nextPreviewState(demo) },
@@ -751,19 +684,6 @@ internal fun AppearanceHeader(
     }
 }
 
-/**
- * The one writer for every individual «Оформление» knob.
- *
- * The preset label is the reason this type exists. Only `applyAppearance` writes it, so a
- * knob that called the repository directly would leave the tab naming a preset the user has
- * since edited, and there are sixty knobs, i.e. sixty chances to forget. Routing them all
- * through here makes "touched a knob ⇒ свой образ" a property of the tab instead of sixty
- * remembered call-sites.
- *
- * Knobs that are not part of a look (the launcher icon, the language, the log level, the
- * showcase toggle) do not come through here: they are not in
- * [AppearanceProfile], so a preset does not carry them and touching one does not break it.
- */
 internal class AppearanceEditor(
     private val repo: SettingsRepository,
     private val scope: CoroutineScope,
@@ -772,7 +692,6 @@ internal class AppearanceEditor(
     fun edit(write: suspend SettingsRepository.() -> Unit) {
         scope.launch {
             repo.write()
-            // Skipped when it is already "custom", so the common case stays one write.
             if (preset != CUSTOM_PRESET) repo.setAppearancePreset(CUSTOM_PRESET)
         }
     }
@@ -787,7 +706,6 @@ internal fun rememberAppearanceEditor(settings: Settings): AppearanceEditor {
     }
 }
 
-/** Section label over a segmented row, the shape every closed-set knob in the tab takes. */
 @Composable
 internal fun KnobSegments(
     title: String,
@@ -799,7 +717,6 @@ internal fun KnobSegments(
     SegmentedControl(options, index.coerceIn(0, options.lastIndex), onSelect)
 }
 
-/** The quiet explanatory line a knob carries when its name cannot say enough. */
 @Composable
 internal fun KnobHint(text: String) {
     Text(
@@ -810,17 +727,6 @@ internal fun KnobHint(text: String) {
     )
 }
 
-/**
- * Launcher-icon variants (setting value → RU display name, also the tr() key).
- * Keep in sync with AppIcon.aliases / the manifest activity-aliases.
- *
- * The eight keys that are not "packNN" are older than the artwork behind them. They were
- * kept (rather than renamed to match), because a key is the enabled activity-alias for
- * everyone already using it: dropping one would leave that install with no enabled
- * launcher entry, i.e. the app gone from the home screen after an update. So they were
- * re-pointed at the pack instead, and their meaning is unchanged (frost is still the
- * light one, neon still the glowing one).
- */
 internal val APP_ICON_OPTIONS: List<Pair<String, String>> = listOf(
     AppIcon.DEFAULT to "Ночь",
     "accent" to "Лаванда",
@@ -847,13 +753,6 @@ internal val APP_ICON_OPTIONS: List<Pair<String, String>> = listOf(
     "black" to "Тьма",
 )
 
-/**
- * Variant key → the full-bleed artwork used for the picker tile.
- *
- * The finished square icon, not the adaptive foreground: the tile is a circle the size of
- * a launcher icon, so what it should show is what a launcher shows, the artwork
- * as drawn, not the 108dp canvas with its fabricated ring.
- */
 internal fun appIconPreview(key: String): Int = when (key) {
     "accent" -> R.drawable.ic_pack_01
     "pack03" -> R.drawable.ic_pack_03
@@ -880,18 +779,6 @@ internal fun appIconPreview(key: String): Int = when (key) {
     else -> R.drawable.ic_pack_02
 }
 
-/**
- * Battery-optimisation exemption, a stability control, not a preference.
- *
- * Android's Doze and the vendor layers on top of it (HyperOS/MIUI especially) will freeze
- * or kill a background app's process even when it holds a foreground service, and for a
- * VPN that reads as the tunnel dropping by itself after a while. The exemption is the
- * documented way out, and only the user can grant it.
- *
- * The row states the current state rather than being a toggle, because the answer is
- * owned by the system: there is no API to revoke it, so it can only ever offer to open
- * the request. Re-read on every resume so it stops nagging the moment it is granted.
- */
 @Composable
 private fun BatteryOptimisationItem() {
     val context = LocalContext.current
@@ -919,13 +806,6 @@ private fun BatteryOptimisationItem() {
     }
 }
 
-/**
- * The vendor guide, kept beside the exemption row because the exemption is only half of
- * it. Xiaomi, Huawei, Samsung and the rest each add their own killer with its own buried
- * switch, and no API can either read or request those, dontkillmyapp.com is the
- * maintained walkthrough. It stays visible after the exemption is granted (the home-screen
- * warning does not), since that is when the remaining vendor steps still bite.
- */
 @Composable
 private fun DontKillMyAppItem() {
     val context = LocalContext.current
@@ -950,10 +830,24 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     var showUtlsDialog by remember { mutableStateOf(false) }
     var showSniDialog by remember { mutableStateOf(false) }
     var showProxyPortDialog by remember { mutableStateOf(false) }
+    var rulePickerFor by remember { mutableStateOf<PhysicalNetwork.Link?>(null) }
+    var showTravelDialog by remember { mutableStateOf(false) }
+    var showRoutingDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val travelStore = remember(context) { SettingsSnapshotStore(context, TRAVEL_SNAPSHOT_STORE) }
+    val profiles by LeanApp.instance.profiles.state.collectAsStateWithLifecycle()
 
-    HubScaffold(tr("Соединение"), onBack) {
-        // First, because it decides what every setting under it even applies to: with no
-        // TUN there is nothing to route, split-tunnel or kill-switch.
+    val routingNew = rememberNew(NewFeature.ROUTING_MODE)
+    val visibilityNew = rememberNew(NewFeature.VPN_VISIBILITY)
+    var rootLikely by remember(context) { mutableStateOf(settings.rootRedirect) }
+    LaunchedEffect(context) {
+        val likely = withContext(Dispatchers.IO) { VpnVisibility.rootLikelyQuick(context) }
+        if (likely) rootLikely = true
+    }
+    val rootShown = rootLikely || settings.rootRedirect
+    val rootNew = if (rootShown) rememberNew(NewFeature.ROOT_CAPTURE) else false
+
+    HubScaffold(tr("Соединение"), onBack, header = { RouteStrip(settings, profiles.profiles) }) {
         LeanSectionLabel(tr("Режим работы"))
         LeanGroup {
             val modes = listOf(
@@ -965,16 +859,18 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 SegmentedControl(
                     options = listOf("TUN", tr("Прокси"), "TUN + " + tr("Прокси")),
                     selectedIndex = modes.indexOf(settings.serviceMode).coerceAtLeast(0),
-                    // Named: `modifier` is the last parameter, so a trailing lambda binds
-                    // to it instead of to onSelect.
                     onSelect = { index -> scope.launch { repo.setServiceMode(modes[index]) } },
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    when (settings.serviceMode) {
-                        SettingsDefaults.SERVICE_MODE_PROXY ->
+                    when {
+                        settings.serviceMode == SettingsDefaults.SERVICE_MODE_PROXY ->
                             tr("Локальный прокси без системного туннеля: пойдут только приложения, которым вы его укажете.")
-                        SettingsDefaults.SERVICE_MODE_VPN_PROXY ->
+                        settings.rootRedirect && settings.serviceMode == SettingsDefaults.SERVICE_MODE_VPN_PROXY ->
+                            tr("Перехват через root вместо VPN плюс локальный прокси для приложений, умеющих его принимать.")
+                        settings.rootRedirect ->
+                            tr("Перехват через root: трафик идёт через Lean, но VPN в системе нет.")
+                        settings.serviceMode == SettingsDefaults.SERVICE_MODE_VPN_PROXY ->
                             tr("Системный туннель плюс локальный прокси для приложений, умеющих его принимать.")
                         else ->
                             tr("Системный туннель: через VPN идёт весь трафик устройства.")
@@ -983,8 +879,10 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
-            // Only under the modes that actually open a listener, a port and a LAN switch
-            // mean nothing in plain TUN.
+            if (rootShown) {
+                LeanDivider()
+                RootCaptureItem(isNew = rootNew)
+            }
             if (settings.serviceMode != SettingsDefaults.SERVICE_MODE_VPN) {
                 LeanDivider()
                 LeanNavItem(
@@ -1028,10 +926,6 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             LeanDivider()
             BatteryOptimisationItem()
             LeanDivider()
-            // The two switches that keep a tunnel alive through a sleeping phone. Worded
-            // as the trade each one is: the first costs battery and buys a tunnel that is
-            // still there in the morning, the second acts only on a tunnel that has
-            // already stopped answering.
             LeanToggleItem(
                 LeanIcon.Power,
                 if (settings.wakeLock) LeanColors.Connected else LeanColors.TextSecondary,
@@ -1052,9 +946,6 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 scope.launch { repo.setAutoRecover(on) }
             }
             LeanDivider()
-            // Worded as what it does to the tunnel, not as a battery promise.
-            // Pausing the core holds new connections until the device wakes, so while the
-            // system is dozing nothing connects and nothing arrives. Off by default.
             LeanToggleItem(
                 LeanIcon.Power,
                 LeanColors.Violet,
@@ -1067,11 +958,60 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             LeanDivider()
             DontKillMyAppItem()
         }
+        LeanSectionLabel(tr("Сервер под сеть"))
+        LeanGroup {
+            LeanToggleItem(
+                LeanIcon.Lan,
+                if (settings.networkRules) LeanColors.Connected else LeanColors.TextSecondary,
+                tr("Выбирать сервер по сети"),
+                tr("На Wi-Fi один сервер, на мобильной другой — меняется сам"),
+                settings.networkRules,
+            ) { on ->
+                scope.launch { repo.setNetworkRules(on) }
+            }
+            if (settings.networkRules) {
+                LeanDivider()
+                LeanNavItem(
+                    LeanIcon.Lan, LeanColors.Blue, tr("На Wi-Fi"),
+                    value = networkRuleLabel(settings.wifiProfileId, profiles.profiles),
+                ) { rulePickerFor = PhysicalNetwork.Link.Wifi }
+                LeanDivider()
+                LeanNavItem(
+                    LeanIcon.Cable, LeanColors.Violet, tr("На мобильной"),
+                    value = networkRuleLabel(settings.mobileProfileId, profiles.profiles),
+                ) { rulePickerFor = PhysicalNetwork.Link.Cellular }
+            }
+        }
+        if (settings.networkRules) {
+            Text(
+                tr("Сервер меняется, когда меняется сеть, и когда подключение запускается самой кнопкой. Выбор сервера в списке остаётся за тобой — правило в него не вмешивается. По проводу действует правило Wi-Fi. Различать «дом» и «кафе» по имени сети нельзя без доступа к геопозиции, поэтому правила по типу сети, а не по названию."),
+                color = LeanColors.TextTertiary,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+        }
+
+        LeanSectionLabel(tr("Уличный режим"))
+        LeanGroup {
+            LeanNavItem(
+                LeanIcon.Route,
+                if (settings.travelMode) LeanColors.Connected else LeanColors.Ember,
+                tr("Настройки для плохой сети"),
+                tr("Семь переключателей разом: быстрые пробы, самовосстановление, туннель не спит"),
+                value = if (settings.travelMode) tr("включено") else tr("применить"),
+            ) { showTravelDialog = true }
+        }
+
         LeanSectionLabel(tr("Маршрутизация"))
         LeanGroup {
-            LeanToggleItem(LeanIcon.Globe, LeanColors.Accent, tr("Глобальный режим"), tr("Весь трафик через прокси"), settings.routingMode == RoutingMode.GLOBAL) { on ->
-                scope.launch { repo.setRoutingMode(if (on) RoutingMode.GLOBAL else RoutingMode.RULE) }
-            }
+            LeanNavItem(
+                LeanIcon.Route,
+                LeanColors.Accent,
+                tr("Что идёт в туннель"),
+                routingModeHint(settings.routingMode),
+                value = routingModeLabel(settings.routingMode),
+                isNew = routingNew,
+            ) { showRoutingDialog = true }
             LeanDivider()
             LeanToggleItem(LeanIcon.Lan, LeanColors.Blue, tr("Обход локальной сети"), tr("Приватные адреса — напрямую"), settings.bypassLan) { on ->
                 scope.launch { repo.setBypassLan(on) }
@@ -1103,6 +1043,14 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             LeanDivider()
             LeanNavItem(LeanIcon.Apps, LeanColors.Blue, tr("Раздельный туннель"), tr("Приложения в обход/через VPN"), value = perAppLabel(settings)) { onNavigate(Routes.PER_APP) }
             LeanDivider()
+            LeanNavItem(
+                LeanIcon.Shield,
+                LeanColors.Violet,
+                tr("Приложения видят VPN"),
+                tr("Банки мимо туннеля и работа без VPN через root"),
+                isNew = visibilityNew || NewFeatures.isNew(NewFeature.ROOT_CAPTURE),
+            ) { onNavigate(Routes.VPN_HIDE) }
+            LeanDivider()
             LeanToggleItem(LeanIcon.Globe, LeanColors.Accent, tr("Российские сайты — напрямую"), tr("GeoIP/GeoSite РФ мимо VPN (быстрее, меньше нагрузки)"), settings.ruDirect) { on ->
                 scope.launch { repo.setRuDirect(on) }
             }
@@ -1117,7 +1065,6 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 scope.launch { repo.setAllowInsecure(on) }
             }
         }
-        // Client-side traffic masking, works at the core level, no server changes needed.
         LeanSectionLabel(tr("Маскировка трафика"))
         LeanGroup {
             LeanNavItem(LeanIcon.Globe, LeanColors.Ember, tr("Подмена SNI"), tr("Камуфляж под разрешённый домен (для белых списков)"), value = settings.sniOverride.ifEmpty { tr("выкл") }) { showSniDialog = true }
@@ -1130,6 +1077,39 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 scope.launch { repo.setTcpFastOpen(on) }
             }
         }
+    }
+    if (showRoutingDialog) {
+        AlertDialog(
+            onDismissRequest = { showRoutingDialog = false },
+            title = { Text(tr("Что идёт в туннель")) },
+            text = {
+                Column {
+                    RoutingMode.entries.forEach { mode ->
+                        RadioRow(routingModeLabel(mode), settings.routingMode == mode) {
+                            scope.launch { repo.setRoutingMode(mode) }
+                            showRoutingDialog = false
+                        }
+                        Text(
+                            routingModeHint(mode),
+                            color = LeanColors.TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(start = 16.dp, end = 48.dp, bottom = 10.dp),
+                        )
+                    }
+                    if (settings.customRuleSets.none { it.trim().startsWith("http") }) {
+                        Text(
+                            tr("Для режима «Только по правилам» нужны свои rule-set: без них в туннель не пойдёт ничего."),
+                            color = LeanColors.Ember,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRoutingDialog = false }) { Text(tr("Готово"), color = LeanColors.TextSecondary) }
+            },
+        )
     }
     if (showMtuDialog) {
         AlertDialog(
@@ -1157,9 +1137,6 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
         )
     }
     if (showProxyPortDialog) {
-        // A short list rather than free text: these are the ports every client and
-        // browser extension already defaults to, and a typo here is a proxy that silently
-        // fails to bind.
         AlertDialog(
             onDismissRequest = { showProxyPortDialog = false },
             title = { Text(tr("Порт прокси")) },
@@ -1186,6 +1163,82 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             },
         )
     }
+    if (showTravelDialog) {
+        val applied = settings.travelMode
+        AlertDialog(
+            onDismissRequest = { showTravelDialog = false },
+            title = { Text(tr("Уличный режим")) },
+            text = {
+                Text(
+                    if (applied) {
+                        tr("Вернуть семь настроек к тем значениям, что были до включения режима. Снимок сделан в момент включения, и возвращаются только эти семь — всё остальное, что ты менял с тех пор, останется как есть.")
+                    } else {
+                        tr("Выставит разом: пинг TCP с таймаутом 1,5 с, автопереключение при обрыве, восстановление соединения само, сброс соединений при смене сети, туннель не усыпляется, сон в глубоком сне выключен. Прежние значения этих семи сохранятся — вернуть можно одной кнопкой.")
+                    },
+                    color = LeanColors.TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        if (applied) {
+                            repo.setAll(travelStore.load(), TravelPreset.FIELDS)
+                            repo.setTravelMode(false)
+                        } else {
+                            travelStore.save(settings)
+                            repo.setAll(TravelPreset.apply(settings), TravelPreset.FIELDS)
+                            repo.setTravelMode(true)
+                        }
+                    }
+                    showTravelDialog = false
+                }) {
+                    Text(if (applied) tr("Вернуть как было") else tr("Применить"), color = LeanColors.Accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTravelDialog = false }) {
+                    Text(tr("Отмена"), color = LeanColors.TextSecondary)
+                }
+            },
+        )
+    }
+    rulePickerFor?.let { link ->
+        val current = if (link == PhysicalNetwork.Link.Cellular) settings.mobileProfileId else settings.wifiProfileId
+        fun write(value: String) {
+            scope.launch {
+                if (link == PhysicalNetwork.Link.Cellular) {
+                    repo.setMobileProfileId(value)
+                } else {
+                    repo.setWifiProfileId(value)
+                }
+            }
+            rulePickerFor = null
+        }
+        AlertDialog(
+            onDismissRequest = { rulePickerFor = null },
+            title = {
+                Text(if (link == PhysicalNetwork.Link.Cellular) tr("На мобильной") else tr("На Wi-Fi"))
+            },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    RadioRow(tr("Не менять"), current.isBlank()) { write("") }
+                    RadioRow(tr("Авто · быстрейший"), current == CoreManager.AUTO_PROFILE_ID) {
+                        write(CoreManager.AUTO_PROFILE_ID)
+                    }
+                    RadioRow(tr("Выключать здесь"), current == NetworkRule.OFF) { write(NetworkRule.OFF) }
+                    profiles.profiles.forEach { profile ->
+                        RadioRow(profile.name, current == profile.id) { write(profile.id) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { rulePickerFor = null }) {
+                    Text(tr("Отмена"), color = LeanColors.TextSecondary)
+                }
+            },
+        )
+    }
     if (showUtlsDialog) {
         AlertDialog(
             onDismissRequest = { showUtlsDialog = false },
@@ -1193,7 +1246,6 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             text = {
                 Column {
                     listOf(SingBoxConfig.UTLS_OFF, "chrome", "firefox", "safari", "ios", "android", "edge", "random", "randomized").forEach { fp ->
-                        // "off" is a mode, not a browser, label it so.
                         RadioRow(
                             if (fp == SingBoxConfig.UTLS_OFF) tr("Выключено") else fp,
                             settings.utlsFingerprint == fp,
@@ -1277,9 +1329,6 @@ fun ProviderHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             LeanNavItem(LeanIcon.Speed, LeanColors.Accent, tr("Настройки пинга"), value = settings.pingProtocol) { onNavigate(Routes.PING) }
         }
 
-        // User-Agent picker, near the bottom of the hub. Panels gate the returned
-        // server list by UA, so let the user spoof it from a preset list. "User-Agent"
-        // is a header name, kept literal, no tr().
         LeanSectionLabel("User-Agent")
         LeanGroup {
             LeanNavItem(
@@ -1288,7 +1337,6 @@ fun ProviderHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 value = uaPresetLabel(settings.userAgent),
             ) { showUaDialog = true }
             LeanDivider()
-            // Tap to copy the active (resolved) UA string verbatim.
             LeanNavItem(LeanIcon.Hub, LeanColors.Blue, tr("Скопировать значение"), value = tr("копировать")) {
                 clipboard.copy(uaDisplay(settings.userAgent, context))
                 Toast.makeText(context, tr("Скопировано"), Toast.LENGTH_SHORT).show()
@@ -1341,38 +1389,17 @@ fun ProviderHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     }
 }
 
-/** Allowed WorkManager refresh intervals (minutes); 0 = Off (worker cancelled). */
 private val BG_REFRESH_OPTIONS = listOf(0, 30, 60, 120, 360, 720, 1440)
 
-/**
- * Subscription User-Agent spoof presets (display label → UA string).
- *
- * A panel gates both the format and the contents of the server list by UA: "v2rayNG"
- * unlocks the full Xray-JSON list including Hysteria2, and "Lean" is the default for
- * panels that recognise Lean.
- *
- * Every string is copied verbatim from a real client rather than composed from a version
- * number: gating matches what those clients actually send, down to the case and the
- * separators, so a plausible-looking invention unlocks nothing.
- *
- * Labels are product names, kept literal, no tr().
- */
 private val UA_PRESETS: List<Pair<String, String>> = listOf(
     "Lean" to "",
-    // Happ and Incy are what a panel's request log is mostly made of, so they come first.
-    // The Happ token resolves (ClientSpoof) to Happ's real UA + a Happ-shaped hwid +
-    // X-Bundle-ID/X-API-Version; each platform carries its own version and id length.
     "Happ" to "happ:Android",
     "Happ · iOS" to "happ:ios",
     "Happ · Windows" to "happ:Windows",
-    // Verbatim from a real client. An invented string like "Incy/1.0.0" identifies the
-    // preset as ours to any panel that has seen the genuine one.
     "Incy" to "INCY/3.4.8/android Dalvik/2.1.0",
     "v2rayNG" to "v2rayNG/1.9.5",
     "v2RayTun" to "v2raytun",
     "Throne" to "Throne/1.1.2",
-    // NekoBox and Karing both announce a whole stack rather than a name, and panels match
-    // on the substrings inside it, so these are pasted whole, semicolons and all.
     "NekoBox" to "v2ray;sing-box 1.13.0;NekoBox/Android/1.4.1 (Prefer ClashMeta Format)",
     "Karing" to "Karing/1.2.23.2606 platform/android;mihomo/1.19.28;clash-verge;FLClash;" +
         "ClashMeta;v2ray;sing-box 1.13.0;NekoBox/Android/1.4.1 (Prefer ClashMeta Format);" +
@@ -1381,11 +1408,9 @@ private val UA_PRESETS: List<Pair<String, String>> = listOf(
     "sing-box" to "sing-box/1.13.0",
 )
 
-/** Trailing-pill label for the active UA: the preset's short name, else "своё" (custom). */
 internal fun uaPresetLabel(ua: String): String =
     UA_PRESETS.firstOrNull { it.second == ua }?.first ?: tr("своё")
 
-/** Human-readable wire UA for a stored preset token (Happ/v2raytun tokens resolve to real UAs). */
 internal fun uaDisplay(token: String, context: android.content.Context): String =
     ClientSpoof.resolveUa(token, "Lean/${BuildConfig.VERSION_NAME}", context)
 
@@ -1433,7 +1458,6 @@ fun AboutHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 context.openUrl(CrashReporter.PUBLIC_ISSUES_URL)
             }
         }
-        // App-update check (GitHub Releases of the public repo), manual + on-launch.
         LeanSectionLabel(tr("Обновления"))
         LeanGroup {
             LeanNavItem(
@@ -1450,10 +1474,6 @@ fun AboutHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                             is UpdateChecker.CheckResult.Available -> updateInfo = result.info
                             UpdateChecker.CheckResult.UpToDate ->
                                 Toast.makeText(context, tr("У вас последняя версия"), Toast.LENGTH_SHORT).show()
-                            // Distinguished: GitHub is routinely unreachable from
-                            // RU without the tunnel, and answering "you have the latest
-                            // version" when nothing was actually checked is a lie the user
-                            // would act on.
                             UpdateChecker.CheckResult.Failed ->
                                 Toast.makeText(context, tr("Не удалось проверить обновления — GitHub недоступен"), Toast.LENGTH_LONG).show()
                         }
@@ -1468,9 +1488,6 @@ fun AboutHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 settings.checkAppUpdates,
             ) { on -> scope.launch { repo.setCheckAppUpdates(on) } }
         }
-        // Support always points at the Lean developer's own channel, never the
-        // imported subscription's provider URL (that linked users to whatever VPN
-        // panel the .conf came from instead of to Lean's author).
         Spacer(Modifier.height(14.dp))
         SupportButton(LEAN_SUPPORT_URL)
     }
@@ -1490,10 +1507,8 @@ fun AboutHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     }
 }
 
-/** The installed version rendered as a trailing pill. */
 private fun currentVersionPill(version: String): String = "v$version"
 
-/** Lean's own support contact, the developer's Telegram, not any subscription's. */
 private const val LEAN_SUPPORT_URL = "https://t.me/th3_nek1t"
 
 @Composable
@@ -1512,21 +1527,16 @@ private fun SupportButton(url: String) {
     }
 }
 
-/**
- * One row of the «Протокол» picker.
- *
- * [label] is not translated, every one of these is a protocol name
- * (ICMP/TCP/GET/HEAD) or the reference client's own term for the test ("URL Test", the
- * name NekoBox uses for this exact measurement). [description] is the translatable half.
- *
- * [value] is what gets persisted and what [Pinger.measure]'s `when` dispatches on, kept
- * separate from [label] because "URL Test" carries a space that would never match
- * [Pinger.URL_TEST_PROTOCOL].
- *
- * [tint] is a lambda, not a Color: [LeanColors] resolves against the live theme, so a
- * value captured at list-construction time would freeze the accent from whenever this
- * file's class was first loaded and stop following «Оформление».
- */
+private const val TRAVEL_SNAPSHOT_STORE = "lean_settings_travel"
+
+@Composable
+private fun networkRuleLabel(value: String, profiles: List<Profile>): String = when {
+    value.isBlank() -> tr("не менять")
+    value == CoreManager.AUTO_PROFILE_ID -> tr("авто")
+    value == NetworkRule.OFF -> tr("выключать")
+    else -> profiles.firstOrNull { it.id == value }?.name ?: tr("сервер удалён")
+}
+
 private class PingProtocolOption(
     val value: String,
     val label: String,
@@ -1535,7 +1545,6 @@ private class PingProtocolOption(
     val tint: @Composable () -> Color,
 )
 
-/** Best first: URL Test is the default and the one to reach for unless it is too slow. */
 private val PING_PROTOCOLS = listOf(
     PingProtocolOption(
         value = Pinger.URL_TEST_PROTOCOL,
@@ -1543,6 +1552,13 @@ private val PING_PROTOCOLS = listOf(
         description = "Проверяет сервер его собственным протоколом — как настоящее подключение. Точнее всех, но дольше",
         icon = LeanIcon.Shield,
         tint = { LeanColors.Accent },
+    ),
+    PingProtocolOption(
+        value = Pinger.LOAD_PROTOCOL,
+        label = "Под нагрузкой",
+        description = "Грузит сервер и смотрит, проседает ли он: показывает скорость и насколько позднее он отвечает, когда занят. До 16 МБ на сервер, по одному за раз и только по нажатию — автоматические прогоны остаются на «URL Test»",
+        icon = LeanIcon.Speed,
+        tint = { LeanColors.Ember },
     ),
     PingProtocolOption(
         value = "TCP",
@@ -1566,7 +1582,6 @@ private val PING_PROTOCOLS = listOf(
         tint = { LeanColors.Ember },
     ),
     PingProtocolOption(
-        // Same probe as GET, only the HTTP verb differs, so the same icon.
         value = "HEAD",
         label = "HEAD",
         description = "То же, что GET, но без загрузки ответа",
@@ -1584,29 +1599,23 @@ fun PingScreen(onBack: () -> Unit) {
     val timeouts = listOf(1500, 3000, 5000, 8000)
     var urlEdit by remember { mutableStateOf<String?>(null) }
     val url = urlEdit ?: settings.pingUrl
-    // Keep the local edit-shadow up to date on every keystroke (cursor stability),
-    // but only persist a value that can actually serve as a ping URL, never a
-    // blank or half-typed string, which would silently break GET/HEAD pings.
     fun setUrl(v: String) { urlEdit = v; if (v.startsWith("http")) scope.launch { repo.setPingUrl(v.trim()) } }
 
     HubScaffold(tr("Настройки пинга"), onBack) {
         LeanSectionLabel(tr("Протокол"))
-        // A column of rows rather than a SegmentedControl: five options is already past
-        // what a horizontal strip holds (it switches to a tighter type at >3 and then
-        // ellipsises, "URL Test" was landing as "URL T…" on narrow screens), and these
-        // options are not self-explanatory from a 4-letter label. A row per protocol
-        // gives each one the sentence it needs, which one shared hint line cannot do for
-        // five options at once.
         LeanGroup {
             PING_PROTOCOLS.forEachIndexed { i, p ->
                 if (i > 0) LeanDivider()
                 LeanChoiceItem(
                     icon = p.icon,
                     tint = p.tint(),
-                    title = p.label,
+                    title = tr(p.label),
                     subtitle = tr(p.description),
                     selected = settings.pingProtocol.equals(p.value, ignoreCase = true),
-                    onSelect = { scope.launch { repo.setPingProtocol(p.value) } },
+                    onSelect = {
+                        LoadCheck.clear()
+                        scope.launch { repo.setPingProtocol(p.value) }
+                    },
                 )
             }
         }
@@ -1657,6 +1666,91 @@ private fun UrlPreset(label: String, onClick: () -> Unit) {
 private fun dnsLabel(spec: String): String =
     spec.substringAfter("://").substringBefore('/').substringBefore(':').ifBlank { "—" }
 
+@Composable
+private fun RouteStrip(settings: Settings, profiles: List<Profile>) {
+    val state by CoreManager.state.collectAsStateWithLifecycle()
+    val live = state is VpnState.Connected
+    val exit = when {
+        settings.selectedProfileId == CoreManager.AUTO_PROFILE_ID -> tr("Авто · быстрейший")
+        else -> profiles.firstOrNull { it.id == settings.selectedProfileId }?.name ?: tr("Сервер не выбран")
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .leanGlass(MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RouteStop(
+            LeanIcon.Apps,
+            tr("Это устройство"),
+            when (settings.perAppMode) {
+                com.th3web.lean.data.PerAppMode.INCLUDE -> tr("Только %d").format(settings.perAppPackages.size)
+                com.th3web.lean.data.PerAppMode.EXCLUDE -> tr("Кроме %d").format(settings.perAppPackages.size)
+                else -> tr("Все приложения")
+            },
+            Modifier.weight(1f),
+        )
+        RouteLink(live)
+        RouteStop(
+            LeanIcon.Route,
+            routingModeLabel(settings.routingMode),
+            if (settings.ruDirect && settings.routingMode == RoutingMode.RULE) tr("РФ напрямую") else tr("Без исключений"),
+            Modifier.weight(1f),
+        )
+        RouteLink(live)
+        RouteStop(LeanIcon.Servers, exit, if (live) tr("Подключено") else tr("Отключено"), Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun RouteStop(icon: LeanIcon, title: String, sub: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        LeanBadge(icon, LeanColors.TextSecondary, size = 30.dp)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            title,
+            color = LeanColors.TextPrimary,
+            style = LeanType.meta,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            sub,
+            color = LeanColors.TextTertiary,
+            style = LeanType.tagBadge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun RouteLink(live: Boolean) {
+    Box(
+        Modifier
+            .padding(bottom = 22.dp)
+            .width(14.dp)
+            .height(1.dp)
+            .background(if (live) LeanColors.Accent else LeanColors.Hairline),
+    )
+}
+
+private fun routingModeLabel(mode: RoutingMode): String = when (mode) {
+    RoutingMode.RULE -> tr("По правилам")
+    RoutingMode.GLOBAL -> tr("Всё")
+    RoutingMode.SELECTIVE -> tr("Только по правилам")
+}
+
+private fun routingModeHint(mode: RoutingMode): String = when (mode) {
+    RoutingMode.RULE -> tr("Всё, кроме исключений: локальная сеть и то, что вы отправили напрямую")
+    RoutingMode.GLOBAL -> tr("Весь трафик через прокси, без исключений")
+    RoutingMode.SELECTIVE -> tr("Наоборот: в туннель только ваши rule-set, остальное напрямую")
+}
+
 private fun perAppLabel(s: Settings): String = when (s.perAppMode) {
     com.th3web.lean.data.PerAppMode.OFF -> tr("Выкл")
     com.th3web.lean.data.PerAppMode.INCLUDE -> tr("Только %d").format(s.perAppPackages.size)
@@ -1681,10 +1775,6 @@ fun DnsScreen(onBack: () -> Unit) {
     var directEdit by remember { mutableStateOf<String?>(null) }
     val remote = remoteEdit ?: settings.remoteDns
     val direct = directEdit ?: settings.directDns
-    // Persist only a non-blank remote DNS: a blank/scheme-only spec would emit
-    // {type:udp,server:""} and fail the whole config. The edit-shadow still updates
-    // every keystroke (cursor stability). SingBoxConfig.dnsServer also guards this,
-    // so this is just belt-and-suspenders to avoid persisting a broken value.
     fun setRemote(v: String) { remoteEdit = v; if (v.isNotBlank()) scope.launch { repo.setRemoteDns(v.trim()) } }
     fun setDirect(v: String) { directEdit = v; scope.launch { repo.setDirectDns(v) } }
 
@@ -1718,10 +1808,6 @@ fun DnsScreen(onBack: () -> Unit) {
             UrlPreset("Quad9") { setRemote("https://9.9.9.9/dns-query") }
         }
 
-        // Only plain WireGuard is governed by this; AmneziaWG runs on its own native core
-        // and never reaches this DNS module, and the other protocols never resolve
-        // destinations locally at all. Said plainly in the hint so the switch does not look
-        // broken to someone testing it on a Reality server.
         LeanSectionLabel(tr("WireGuard"))
         LeanGroup {
             LeanToggleItem(
@@ -1754,12 +1840,6 @@ private fun customRuleSetsLabel(s: Settings): String {
     return if (n == 0) tr("выкл") else tr("%d шт.").format(n)
 }
 
-/**
- * User-supplied custom geoip/geosite rule-set URLs (one per line), "add your own
- * geoip" like Incy/Happ. Each real http(s) line is persisted to
- * [Settings.customRuleSets] and routed direct by [SingBoxConfig.route]. Mirrors
- * [DnsScreen]'s nullable edit-shadow so the cursor stays stable while typing.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RuleSetsScreen(onBack: () -> Unit) {
@@ -1804,16 +1884,6 @@ internal fun tunStackLabel(stack: String): String = when (stack.trim().lowercase
     else -> "gVisor"
 }
 
-/**
- * Which TCP/IP implementation the tunnel runs on.
- *
- * `gvisor` implements the whole TCP/IP stack in userspace Go. `system` does NAT in
- * userspace and hands each TCP flow to a real local listener, letting the kernel
- * terminate it, less work per packet. `mixed` takes system's TCP and gVisor's UDP.
- *
- * The default stays gVisor as the most compatible; the others are worth reaching for on a
- * phone that is faster on them.
- */
 @Composable
 fun TunStackScreen(onBack: () -> Unit) {
     val repo = LeanApp.instance.settings

@@ -46,12 +46,6 @@ import com.th3web.lean.ui.icons.LeanIconImage
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.theme.LeanCorner
 
-/**
- * Backup / restore: exports {subscriptions + servers +
- * settings} as a password-encrypted file (AES-GCM, PBKDF2 key) via the Storage
- * Access Framework, and restores it with a Merge / Replace choice. Crypto and
- * (de)serialization live in [Backup]; this screen only drives SAF + dialogs.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupScreen(onBack: () -> Unit) {
@@ -63,7 +57,6 @@ fun BackupScreen(onBack: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
-    /** Decrypted payload awaiting the Merge / Replace decision. */
     var pendingImport by remember { mutableStateOf<BackupPayload?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -72,18 +65,12 @@ fun BackupScreen(onBack: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             error = null; info = null
-            // The password lives in composition state, and the file picker is another
-            // activity, if the system recreated this one while the picker was up, the
-            // field came back empty. SAF has already created the document by now, so
-            // without this the user is left with an empty file and a generic "не удалось
-            // сохранить" that gives them no idea the password was the problem.
             if (password.isBlank()) {
                 error = tr("Введите пароль ещё раз — копия не сохранена")
                 return@launch
             }
             val result = runCatching {
                 val settings = app.settings.flow.first()
-                // PBKDF2 (100k iterations) is CPU-bound, keep it off the main thread.
                 val json = withContext(Dispatchers.Default) {
                     Backup.export(app.profiles.state.value, settings, password)
                 }
@@ -104,8 +91,6 @@ fun BackupScreen(onBack: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             error = null; info = null
-            // Same recreation window as the export path, decrypting with an empty
-            // password would just report «Неверный пароль», which is misleading.
             if (password.isBlank()) {
                 error = tr("Введите пароль ещё раз")
                 return@launch
@@ -145,8 +130,6 @@ fun BackupScreen(onBack: () -> Unit) {
         LeanSectionLabel(tr("Пароль"))
         OutlinedTextField(
             value = password,
-            // Clear stale status so an old "saved"/"error" line doesn't look current
-            // when the user edits the password for a different file.
             onValueChange = { password = it; error = null; info = null },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -241,18 +224,10 @@ fun BackupScreen(onBack: () -> Unit) {
                     TextButton(onClick = {
                         pendingImport = null
                         scope.launch {
-                            // Wrap in runCatching: setAll (DataStore.edit) can throw
-                            // IOException → an unwrapped coroutine crash (CrashReporter →
-                            // process death) with a half-applied restore. Surface a
-                            // visible error instead, mirroring the export/import paths.
                             val ok = runCatching {
                                 app.profiles.replaceStore(payload.store)
                                 payload.settings?.let {
                                     app.settings.setAll(it, payload.settingsFields)
-                                    // setAll persists appIcon but the launcher alias is not
-                                    // re-asserted on launch; apply it now so a restored icon
-                                    // actually takes effect (Replace is a deliberate action
-                                    // with the up-to-date value).
                                     if (payload.settingsFields == null ||
                                         "appIcon" in payload.settingsFields
                                     ) {

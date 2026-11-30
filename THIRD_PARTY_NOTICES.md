@@ -98,7 +98,7 @@ pinned in `native/versions.lock`, each verified by SHA-256 after download.
 | NaiveProxy | <https://github.com/klzgrad/naiveproxy> | `v150.0.7871.63-1` | BSD-3-Clause | release asset (plugin APK) |
 | Mieru | <https://github.com/enfein/mieru> | `v3.35.0` | GPL-3.0 | release asset (tarball) |
 | olcRTC | <https://github.com/openlibrecommunity/olcrtc> | `b33680871cdb94a7523829f8073de3eafa5b3ece` | WTFPL | built from source |
-| Xray-core | <https://github.com/XTLS/Xray-core> | `v26.3.27` | MPL-2.0 | release asset (`Xray-android-arm64-v8a.zip`) |
+| Xray-core | <https://github.com/XTLS/Xray-core> | `v26.10.21` | MPL-2.0 | release assets (`Xray-android-arm64-v8a.zip`, `Xray-linux-arm32-v7a.zip`, `Xray-android-amd64.zip`) |
 
 Xray-core's license is copied verbatim to `native/licenses/Xray-core-LICENSE`.
 Only the `xray` executable is taken from its archive; the `geoip.dat` and

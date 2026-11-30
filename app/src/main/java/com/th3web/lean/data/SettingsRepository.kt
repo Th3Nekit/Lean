@@ -32,171 +32,59 @@ internal value class SelectedProfileWriteToken(val revision: Long)
 private val selectedProfileRevisionKey = longPreferencesKey("internal_selected_profile_revision")
 
 @Serializable
-enum class RoutingMode { RULE, GLOBAL }
+enum class RoutingMode { RULE, GLOBAL, SELECTIVE }
 
 @Serializable
 enum class PerAppMode { OFF, INCLUDE, EXCLUDE }
 
-/** Immutable snapshot of user settings. */
 @Serializable
 data class Settings(
     val selectedProfileId: String? = null,
     val routingMode: RoutingMode = RoutingMode.RULE,
     val bypassLan: Boolean = true,
+    val proxyIpAddresses: List<String> = BuildConfig.DEFAULT_PROXY_IP_ADDRESSES
+        .split(",").map { it.trim() }.filter { it.isNotEmpty() },
     val ipv6: Boolean = SettingsDefaults.IPV6,
     val allowInsecure: Boolean = SettingsDefaults.ALLOW_INSECURE,
     val remoteDns: String = SettingsDefaults.REMOTE_DNS,
     val directDns: String = SettingsDefaults.DIRECT_DNS,
-    val accentColor: Long = SettingsDefaults.ACCENT_LEGACY_DEFAULT, // white liquid (monochrome default)
-    val themeMode: String = "dark", // dark | amoled | light | system (unknown normalizes to dark)
-    val language: String = "system", // system | ru | en
+    val accentColor: Long = SettingsDefaults.ACCENT_LEGACY_DEFAULT,
+    val themeMode: String = "dark",
+    val language: String = "system",
     val perAppMode: PerAppMode = PerAppMode.OFF,
     val perAppPackages: Set<String> = emptySet(),
+    @SerialName("per_app_resume") val perAppResume: PerAppMode = PerAppMode.EXCLUDE,
     val autoConnect: Boolean = false,
-    /**
-     * «Автопереключение (Beta)», reconnect on a drop, and move to another server
-     * when this one will not come back. Off by default: it acts on its own, and a
-     * VPN switching servers unasked is a surprise the user has to opt into.
-     */
     @SerialName("auto_failover") val autoFailover: Boolean = false,
     val logLevel: String = SettingsDefaults.LOG_LEVEL,
     val killSwitch: Boolean = false,
-    /**
-     * «Спать в глубоком сне», opt-in, and off by default for a reason.
-     *
-     * Pausing the core does not merely stop its timers: sing-box's pause manager
-     * holds new connections while paused, so for as long as the system keeps the
-     * device in Doze the tunnel carries nothing. That is a real battery saving and a
-     * real cost, which is why it is the user's choice and never a default. Bound to
-     * Doze itself, never to the screen: a dark screen is not an idle phone.
-     */
     val dozePause: Boolean = false,
-    /**
-     * «Не давать системе усыплять туннель» — hold a partial wake lock while a tunnel is
-     * up (see [com.th3web.lean.core.TunnelWakeLock]).
-     *
-     * On by default, which is a trade stated plainly: it costs battery, and what it buys
-     * is the tunnel still being there when the phone is picked up. Without it the core's
-     * own clockwork (keepalives, rekeys, heartbeats) is coalesced into Doze maintenance
-     * windows minutes apart, the far end sees a peer that stopped answering and closes
-     * the session, and the user finds a VPN that switched itself off — the single most
-     * reported fault in the app.
-     */
     val wakeLock: Boolean = true,
-    /**
-     * «Восстанавливать соединение само» — the idle health probe and its escalation
-     * (see [com.th3web.lean.core.TunnelHealthCheck]).
-     *
-     * On by default: it only acts on a tunnel that has gone silent and then failed a
-     * real request through itself, and the alternative is a phone that carries nothing
-     * until its owner notices.
-     */
     val autoRecover: Boolean = true,
-    /**
-     * The user has dismissed the «Система может усыпить Lean» card by hand.
-     *
-     * Needed because the system's own answer cannot be trusted everywhere:
-     * PowerManager.isIgnoringBatteryOptimizations keeps reporting false on several
-     * vendor ROMs even after the exemption is granted, and on those the whitelist
-     * that actually governs whether an app survives is the vendor's, which no API
-     * exposes at all. So the warning could not be got rid of by doing what it asked.
-     */
     val batteryWarningHidden: Boolean = false,
-    /** «Панель выдала не те серверы?» dismissed for good. */
     val hwidHintHidden: Boolean = false,
     val mux: Boolean = false,
     val fragment: Boolean = false,
     val autoUpdate: Boolean = false,
-    /**
-     * Check the public release repo for a newer app build on launch (APK, not subscription).
-     *
-     * Per flavour, not a flat `true`: the `foss` build goes to F-Droid, which does its own
-     * update handling, so a launch-time call to api.github.com there is an outgoing
-     * contact nobody asked for (and it happened on the very first launch, before any
-     * screen was shown). See BuildConfig.UPDATE_CHECK_DEFAULT in app/build.gradle.kts.
-     */
     val checkAppUpdates: Boolean = BuildConfig.UPDATE_CHECK_DEFAULT,
-    /**
-     * Send the x-hwid header quartet with subscription requests.
-     *
-     * Off by default: a hardware id, the OS version and the phone model go to whoever
-     * owns the subscription link, and that should be a decision rather than a surprise.
-     * Panels that bind a subscription to a device need it, so a subscription that comes
-     * back empty offers to turn it on right there (see SubscriptionCard).
-     */
     val sendHwid: Boolean = false,
-    val pingProtocol: String = SettingsDefaults.PING_PROTOCOL, // TCP | ICMP | GET | HEAD | URLTEST
+    val pingProtocol: String = SettingsDefaults.PING_PROTOCOL,
     val pingUrl: String = SettingsDefaults.TEST_URL,
     val pingTimeoutMs: Int = SettingsDefaults.PROFILE_TEST_TIMEOUT_MS,
-    val ipStrategy: String = SettingsDefaults.SERVER_DOMAIN_STRATEGY, // auto | prefer_ipv4 | prefer_ipv6 | ipv4_only | ipv6_only
-    val serverSort: String = "default", // default | ping | name
-    val pingOnLaunch: Boolean = true,    // feature 4: re-ping ALL servers on app start
-    val pingOnUpdate: Boolean = true,    // feature 4: re-ping a sub's servers after its refresh
-    val bgRefreshMinutes: Int = 0,       // feature 8: 0 = Off; allowed values 0,30,60,120,360,720,1440
-    val showSpeedInNotification: Boolean = true, // live ↓/↑ speed in the ongoing notification
-    /**
-     * User-Agent presented on subscription requests (Http.userAgent). Panels
-     * gate the returned server list by UA, so this is user-spoofable from the
-     * Provider hub; empty = the dynamic default "Lean/<versionName>" (resolved in
-     * LeanApp from BuildConfig), so it never goes stale on a version bump. Panels
-     * recognise the "Lean" prefix regardless of the version suffix.
-     */
+    val ipStrategy: String = SettingsDefaults.SERVER_DOMAIN_STRATEGY,
+    val serverSort: String = "default",
+    val pingOnLaunch: Boolean = true,
+    val pingOnUpdate: Boolean = true,
+    val bgRefreshMinutes: Int = 0,
+    val showSpeedInNotification: Boolean = true,
     val userAgent: String = "",
-    /**
-     * WireGuard tunnel MTU (applied to the WG endpoint and the matched TUN MTU,
-     * see SingBoxConfig). Default 1280 (IPv6 min) never fragments on any path,
-     * the fix for slow WireGuard; raise it (1408/1420) for more throughput on a
-     * clean network. Changeable in Connection settings.
-     */
     val wgMtu: Int = SettingsDefaults.WG_MTU,
-    /**
-     * Launcher-icon variant: default | outline | black | accent, the manifest
-     * activity-alias quartet (core/AppIcon.kt). MainActivity re-asserts the
-     * matching alias on launch, so a restored backup converges too.
-     */
     val appIcon: String = "default",
-    /**
-     * Opt-in: persist and upload a redacted, bounded stacktrace plus the in-memory
-     * tunnel log tail. Default OFF; disabling deletes any pending report.
-     */
     val crashReporting: Boolean = false,
-    // ---- Client-side traffic masking (core-level, no server changes) ----
-    /**
-     * TCP Fast Open on the TCP outbounds (VLESS/VMess/Trojan). Default OFF: TFO folds
-     * the first bytes into the SYN, which some DPI/whitelist paths drop → "connects but
-     * no traffic" (the same failure that killed Shadowsocks). v2rayNG defaults it off too,
-     * so a config that works there but not in Lean is often just this. Opt-in for the rare
-     * clean network where it saves an RTT.
-     */
     val tcpFastOpen: Boolean = false,
-    /**
-     * uTLS ClientHello fingerprint mimicked on TCP-TLS outbounds to defeat JA3/JA4, one
-     * of chrome|firefox|safari|ios|android|edge|360|qq|random|randomized. Default chrome.
-     * (Reality always keeps a fingerprint; QUIC never uses uTLS.)
-     */
     val utlsFingerprint: String = "chrome",
-    /**
-     * Client-side SNI camouflage: when non-blank, overrides the TLS server_name on every
-     * non-Reality TLS outbound with this whitelisted domain (e.g. avito.st / vk.com), so the
-     * ClientHello looks like an allowed site under SNI-filtering whitelists, no server
-     * change needed. Pair with «Небезопасный TLS» (the cert won't match). Reality nodes
-     * ignore it (their SNI is the server's stolen-cert domain).
-     */
     val sniOverride: String = "",
-    /**
-     * GeoIP/GeoSite routing: send Russian sites & IPs straight out (not through the
-     * foreign exit), faster RU content, less correlation, complements the per-app split.
-     * Adds .ru/.su domain rules (immediate) + remote geoip-ru/geosite-category-ru rule-sets
-     * (the full list, downloaded through the proxy and cached). Default off.
-     */
     val ruDirect: Boolean = false,
-    /**
-     * User-supplied custom rule-set URLs (binary .srs geoip/geosite), like Incy/Happ
-     * "add your own geoip". Each is routed direct (same "go straight out" semantics
-     * as the built-in RU sets), downloaded through the proxy and cached. Empty by
-     * default; active whenever non-empty (independent of [ruDirect]). New field has a
-     * default, the backward-compat invariant (a no-default field wipes the store).
-     */
     val customRuleSets: List<String> = emptyList(),
     @SerialName("service_mode") val serviceMode: String = SettingsDefaults.SERVICE_MODE,
     @SerialName("proxy_port") val proxyPort: Int = SettingsDefaults.PROXY_PORT,
@@ -209,142 +97,84 @@ data class Settings(
     @SerialName("dns_routing") val dnsRouting: Boolean = SettingsDefaults.DNS_ROUTING,
     @SerialName("fake_dns") val fakeDns: Boolean = SettingsDefaults.FAKE_DNS,
     @SerialName("reset_connections_on_network_change") val resetConnectionsOnNetworkChange: Boolean = SettingsDefaults.RESET_CONNECTIONS_ON_NETWORK_CHANGE,
+    @SerialName("network_rules") val networkRules: Boolean = SettingsDefaults.NETWORK_RULES,
+    @SerialName("travel_mode") val travelMode: Boolean = SettingsDefaults.TRAVEL_MODE,
+    @SerialName("wifi_profile_id") val wifiProfileId: String = SettingsDefaults.WIFI_PROFILE_ID,
+    @SerialName("mobile_profile_id") val mobileProfileId: String = SettingsDefaults.MOBILE_PROFILE_ID,
     @SerialName("active_connection_test_timeout") val activeConnectionTestTimeoutMs: Int = SettingsDefaults.ACTIVE_CONNECTION_TEST_TIMEOUT_MS,
-    // ---- «Оформление» ----
-    //
-    // Everything below is resolved (clamped, normalised) by the read mapping, so a value
-    // read from here is always safe to hand a Dp, an alpha or a font weight. The
-    // shareable subset also lives in [AppearanceProfile]; the two field lists mirror each
-    // other name-for-name so a divergence is visible by eye.
-    //
-    // Same invariant as every field above: a Kotlin default is mandatory. Without one,
-    // SettingsSnapshotStore.load()'s runCatching collapses the whole mirror to defaults
-    // forever, and every previously exported backup decodes as Backup.Corrupt.
-    /** Show the live preview pinned under the Оформление app bar. Costs two frame drivers. */
+    @SerialName("subscription_notes") val subscriptionNotes: Boolean = SettingsDefaults.SUBSCRIPTION_NOTES,
+    @SerialName("root_redirect") val rootRedirect: Boolean = SettingsDefaults.ROOT_REDIRECT,
     val appearancePreview: Boolean = true,
-    /** Label of the last applied look, or "custom" once any single knob is touched. */
     val appearancePreset: String = "custom",
-    /** «Мои образы», up to ten user-saved looks, persisted as JSON in one preference. */
     val customPresets: List<NamedAppearance> = emptyList(),
-    /** Most-recently-used custom accents for the picker, newest first, capped at six. */
     val accentRecent: List<Long> = emptyList(),
     val themeSchedule: Boolean = false,
-    /** Minutes from midnight. Only consulted while [themeSchedule] is on. */
     val themeSchedFrom: Int = SettingsDefaults.THEME_SCHED_FROM,
     val themeSchedTo: Int = SettingsDefaults.THEME_SCHED_TO,
-    val themeSchedMode: String = "amoled", // dark | amoled
-    /** -2..+2, in steps of 4% lightness, applied inside the palette resolver. */
+    val themeSchedMode: String = "amoled",
     val contrastLevel: Int = 0,
-    val amoledDepth: String = "absolute", // absolute | soft
-    /**
-     * Let the accent tint AMOLED surfaces. Off reproduces today's look: the canvas stays
-     * pure #000000 either way (tintNeutral leaves a zero-luminance base alone), so this
-     * only reaches the raised cards.
-     */
+    val amoledDepth: String = "absolute",
     val amoledTint: Boolean = false,
-    val accentSource: String = "preset", // preset | custom | wallpaper
-    /** Saturation ceiling for a synthesized accent, percent of the Steel template's. */
+    val accentSource: String = "preset",
     val accentChroma: Int = SettingsDefaults.ACCENT_CHROMA,
-    /** Neutral-surface tint amount in percent, the old LeanNeutralTintAmount, unfrozen. */
     val surfaceTint: Int = SettingsDefaults.SURFACE_TINT,
-    /** sage | accent. Default keeps the one security-positive colour off the accent axis. */
     val connectedMode: String = "sage",
-    val errorColor: String = "coral", // coral | crimson | amber
+    val errorColor: String = "coral",
     val wordmarkAccent: Boolean = true,
-    /** Ten semantic slots (see [AppearanceRoles]); unknown keys are dropped on read. */
     val roleOverrides: Map<String, Long> = emptyMap(),
-    val fontDisplay: String = "unbounded", // unbounded | onest | system | mono
+    val fontDisplay: String = "unbounded",
     val fontBody: String = "onest",
-    /** Percent, one of 90/95/100/110/120, Typography only, never LocalDensity. */
     val textScale: Int = 100,
-    val fontWeightDelta: Int = 0, // -100 | 0 | +100
+    val fontWeightDelta: Int = 0,
     val tabularNums: Boolean = true,
     val sectionCaps: Boolean = true,
-    val cornerStyle: String = "normal", // sharp | crisp | normal | soft | round
-    val uiDensity: String = "normal", // compact | normal | comfortable
-    val outlineWeight: String = "thin", // none | thin | strong
+    val cornerStyle: String = "normal",
+    val uiDensity: String = "normal",
+    val outlineWeight: String = "thin",
     val showDividers: Boolean = true,
-    val dividerIndent: String = "inset", // inset | full
-    val cardShadow: String = "soft", // none | soft | deep
-    val heroStyle: String = "ring", // ring | disc | pulse | minimal
-    val heroSize: Int = 100, // 85 | 100 | 115 percent
-    val heroGlyph: String = "power", // power | shield | globe | pulse
+    val dividerIndent: String = "inset",
+    val cardShadow: String = "soft",
+    val heroStyle: String = "ring",
+    val heroSize: Int = 100,
+    val heroGlyph: String = "power",
     val heroBreath: Boolean = true,
-    /** Compact connect control that appears once the hero scrolls out of view. */
     val heroFloating: Boolean = false,
-    val trafficRow: String = "large", // hidden | compact | large
-    /** Rows a collapsed quick-pick group shows; 0 hides the block. */
+    val trafficRow: String = "large",
     val quickPeek: Int = SettingsDefaults.QUICK_PEEK,
-    /** Bitmask of the four optional home blocks. */
     val homeBlocks: Int = SettingsDefaults.HOME_BLOCKS,
-    val currentServerLabel: String = "name", // name | name_proto | hidden
-    val latencyPalette: String = "accent", // accent | traffic | mono | gradient
-    /** Latency tier boundaries in ms, kept strictly ascending by the read mapping. */
+    val currentServerLabel: String = "name",
+    val latencyPalette: String = "accent",
     val latT1: Int = SettingsDefaults.LAT_T1,
     val latT2: Int = SettingsDefaults.LAT_T2,
     val latT3: Int = SettingsDefaults.LAT_T3,
-    val latencyMeter: String = "bars_ms", // bars_ms | ms | bars
+    val latencyMeter: String = "bars_ms",
     val showTags: Boolean = true,
-    /** Which [com.th3web.lean.ui.components.TagKind]s a server row states, as a flag
-     * string of p/s/t. See AppearanceNorm.serverTagKinds. */
     val serverTagKinds: String = SettingsDefaults.SERVER_TAG_KINDS,
-    val serverRow: String = "normal", // compact | normal | detailed
-    val selectionCue: String = "both", // stripe | wash | both | none
-    /** Selected-row wash alpha in percent. */
+    val serverRow: String = "normal",
+    val selectionCue: String = "both",
     val selectionWash: Int = SettingsDefaults.SELECTION_WASH,
-    val motionLevel: String = "normal", // off | calm | normal | lively
-    /**
-     * Whether the system's animator scale still vetoes in-app animation. Leaving it on
-     * keeps today's behaviour; turning it off makes it a floor, so a user on a
-     * battery-saver ROM can have the app animate anyway.
-     */
+    val motionLevel: String = "normal",
     val respectSystemAnimations: Boolean = true,
     val bannerSheen: Boolean = true,
-    val colorCrossfade: String = "on", // on | off
-    val haptics: String = "normal", // none | light | normal
-    val bgStyle: String = "flat", // flat | vignette | gradient | grain | image
-    /** Scrim weight over «своя картинка», percent, see LeanBackground. */
+    val colorCrossfade: String = "on",
+    val haptics: String = "normal",
+    val bgStyle: String = "flat",
     val bgImageDim: Int = SettingsDefaults.BG_IMAGE_DIM,
-    /** Soft-focus strength over «своя картинка», percent. */
     val bgImageBlur: Int = SettingsDefaults.BG_IMAGE_BLUR,
-    /** Colour retained in the background, percent (0 = grayscale). */
     val bgImageSaturation: Int = SettingsDefaults.BG_IMAGE_SATURATION,
-    /** Extra magnification over cover-fit, percent. */
     val bgImageZoom: Int = SettingsDefaults.BG_IMAGE_ZOOM,
-    /** Which part of a taller-than-screen picture stays visible: top | center | bottom. */
     val bgImageAlign: String = SettingsDefaults.BG_IMAGE_ALIGN,
-    /** Panels show the blurred backdrop through themselves. */
     val glassPanels: Boolean = false,
-    /** How opaque a glass panel stays, percent. */
     val glassTint: Int = SettingsDefaults.GLASS_TINT,
-    val sysbarInk: String = "auto", // auto | light | dark
-    /** Pick the launch window background from the stored theme instead of one fixed colour. */
+    val sysbarInk: String = "auto",
     val splashTheme: Boolean = true,
 
-    /**
-     * Whether a WireGuard endpoint resolves destination domains through the tunnel.
-     *
-     * Only plain WireGuard is affected. A WG tunnel carries packets, not names, so the
-     * client must resolve each destination itself before sending it, unlike VLESS/Trojan/
-     * Shadowsocks, which hand the proxy a hostname and never resolve anything locally.
-     * AmneziaWG runs on its own native core and never reaches this DNS module at all.
-     *
-     * True (default) keeps those lookups inside the tunnel, so the exit resolves them and
-     * nothing about the browsing leaves the device in the clear. False is the reference
-     * client's behaviour: they go to the direct resolver, which is faster and gives
-     * local-CDN answers, at the cost of showing that resolver every domain visited
-     * together with the real IP.
-     */
     val wgDnsThroughTunnel: Boolean = true,
 )
 
 internal val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "lean_settings",
     produceMigrations = { listOf(SettingsMigration) },
-    // Self-heal a corrupt/unreadable prefs file instead of permanently masking it as
-    // all-defaults (which silently dropped every saved setting, 4pda: "всё вернулось
-    // в дефолт"). On CorruptionException DataStore atomically rewrites an empty store,
-    // so subsequent reads and edit writes succeed again and new settings persist.
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
@@ -356,23 +186,11 @@ class SettingsRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val upstream: Flow<Settings> = store.data
-        // A terminating `.catch` alone would freeze the live [state] StateFlow forever
-        // after a single transient IOException (locked file, EACCES, low-storage): catch
-        // emits once then completes, and an Eagerly stateIn never restarts a completed
-        // upstream. So first retry a transient read error (re-collects the cold DataStore
-        // flow once the file is readable again): this keeps live updates flowing. Only
-        // when retries are exhausted does `.catch` fall back to empty prefs (→ all
-        // defaults), which also keeps the synchronous [initial] `first()` from blocking
-        // forever on a permanently broken store. Corruption is already self-healed by the
-        // ReplaceFileCorruptionHandler above.
         .retryWhen { e, attempt ->
             if (e is java.io.IOException && attempt < 3) { delay(200L * (attempt + 1)); true } else false
         }
         .catch { e -> if (e is java.io.IOException) emit(emptyPreferences()) else throw e }
         .map { p ->
-        // Hoisted because the triple is clamped in order: each bound is coerced above
-        // the one below it, so a reordered pair (a hand-edited backup, an older build's
-        // values) can never leave a latency tier unreachable.
         val latT1 = AppearanceNorm.latT1(p[SettingsKeys.LAT_T1])
         val latT2 = AppearanceNorm.latT2(p[SettingsKeys.LAT_T2], latT1)
         val latT3 = AppearanceNorm.latT3(p[SettingsKeys.LAT_T3], latT2)
@@ -381,6 +199,8 @@ class SettingsRepository(
             routingMode = p[SettingsKeys.ROUTING]?.let { runCatching { RoutingMode.valueOf(it) }.getOrNull() }
                 ?: RoutingMode.RULE,
             bypassLan = p[SettingsKeys.BYPASS_LAN] ?: true,
+            proxyIpAddresses = p[SettingsKeys.PROXY_IP_ADDRESSES]?.split("\n")
+                ?: BuildConfig.DEFAULT_PROXY_IP_ADDRESSES.split(",").map { it.trim() }.filter { it.isNotEmpty() },
             serviceMode = p[SettingsKeys.SERVICE_MODE] ?: SettingsDefaults.SERVICE_MODE,
             proxyPort = p[SettingsKeys.PROXY_PORT] ?: SettingsDefaults.PROXY_PORT,
             proxyAllowLan = p[SettingsKeys.PROXY_ALLOW_LAN] ?: SettingsDefaults.PROXY_ALLOW_LAN,
@@ -394,19 +214,24 @@ class SettingsRepository(
             dnsRouting = p[SettingsKeys.DNS_ROUTING] ?: SettingsDefaults.DNS_ROUTING,
             fakeDns = p[SettingsKeys.FAKE_DNS] ?: SettingsDefaults.FAKE_DNS,
             resetConnectionsOnNetworkChange = p[SettingsKeys.RESET_CONNECTIONS_ON_NETWORK_CHANGE] ?: SettingsDefaults.RESET_CONNECTIONS_ON_NETWORK_CHANGE,
+            networkRules = p[SettingsKeys.NETWORK_RULES] ?: SettingsDefaults.NETWORK_RULES,
+            travelMode = p[SettingsKeys.TRAVEL_MODE] ?: SettingsDefaults.TRAVEL_MODE,
+            wifiProfileId = p[SettingsKeys.WIFI_PROFILE_ID] ?: SettingsDefaults.WIFI_PROFILE_ID,
+            mobileProfileId = p[SettingsKeys.MOBILE_PROFILE_ID] ?: SettingsDefaults.MOBILE_PROFILE_ID,
+            subscriptionNotes = p[SettingsKeys.SUBSCRIPTION_NOTES] ?: SettingsDefaults.SUBSCRIPTION_NOTES,
+            rootRedirect = p[SettingsKeys.ROOT_REDIRECT] ?: SettingsDefaults.ROOT_REDIRECT,
             autoFailover = p[SettingsKeys.AUTO_FAILOVER] ?: false,
             allowInsecure = p[SettingsKeys.ALLOW_INSECURE] ?: SettingsDefaults.ALLOW_INSECURE,
             remoteDns = p[SettingsKeys.REMOTE_DNS] ?: SettingsDefaults.REMOTE_DNS,
             directDns = p[SettingsKeys.DIRECT_DNS] ?: SettingsDefaults.DIRECT_DNS,
             accentColor = p[SettingsKeys.ACCENT] ?: SettingsDefaults.ACCENT_LEGACY_DEFAULT,
-            // Closed value sets resolve through AppearanceNorm, so this fallback, the
-            // one that actually runs, and the AppearanceProfile decoder can never
-            // disagree about which strings are legal.
             themeMode = AppearanceNorm.themeMode(p[SettingsKeys.THEME_MODE]),
             language = p[SettingsKeys.LANGUAGE] ?: "system",
             perAppMode = p[SettingsKeys.PERAPP_MODE]?.let { runCatching { PerAppMode.valueOf(it) }.getOrNull() }
                 ?: PerAppMode.OFF,
             perAppPackages = p[SettingsKeys.PERAPP_PKGS] ?: emptySet(),
+            perAppResume = p[SettingsKeys.PERAPP_RESUME]?.let { runCatching { PerAppMode.valueOf(it) }.getOrNull() }
+                ?.takeIf { it != PerAppMode.OFF } ?: PerAppMode.EXCLUDE,
             autoConnect = p[SettingsKeys.AUTO_CONNECT] ?: false,
             logLevel = AppearanceNorm.logLevel(p[SettingsKeys.LOG_LEVEL]),
             killSwitch = p[SettingsKeys.KILL_SWITCH] ?: false,
@@ -437,16 +262,10 @@ class SettingsRepository(
             utlsFingerprint = p[SettingsKeys.UTLS_FP] ?: "chrome",
             sniOverride = p[SettingsKeys.SNI_OVERRIDE] ?: "",
             ruDirect = p[SettingsKeys.RU_DIRECT] ?: false,
-            // Newline-joined string preserves order + duplicates (a Set lost both,
-            // reshuffling the RuleSetsScreen text field on reopen). Fall back to the
-            // legacy Set key read with its own type, reading it as a String would
-            // throw ClassCastException and crash settings load for upgraders.
             customRuleSets = p[SettingsKeys.CUSTOM_RULE_SETS_STR]
                 ?.lines()?.map { it.trim() }?.filter { it.startsWith("http") }
                 ?: (p[SettingsKeys.CUSTOM_RULE_SETS] ?: emptySet()).map { it.trim() }.filter { it.startsWith("http") },
             appearancePreview = p[SettingsKeys.APPEARANCE_PREVIEW] ?: true,
-            // Free-form: a saved look carries the name the user typed, so there is no
-            // closed set to normalise against, only a length ceiling.
             appearancePreset = p[SettingsKeys.APPEARANCE_PRESET]?.take(64) ?: "custom",
             customPresets = decodeCustomPresets(p[SettingsKeys.CUSTOM_PRESETS]),
             accentRecent = parseRecentAccents(p[SettingsKeys.ACCENT_RECENT]),
@@ -514,31 +333,12 @@ class SettingsRepository(
         )
     }
 
-    /**
-     * Small synchronous mirror used for first-frame/theme and cold QS-tile reads.
-     * It never opens DataStore on the main thread: the canonical DataStore flow
-     * refreshes this mirror from [scope] after every successful emission.
-     */
     val initial: Settings = snapshotStore.load()
 
-    /**
-     * Hot, always-current settings. Unlike [initial], a value cached once for the
-     * whole process, [state].value reflects live changes. Background entry points
-     * that cannot suspend (the QS tile's synchronous connect path) must read this,
-     * not [initial]: otherwise, after the user picks a different server while the
-     * process stays alive, the tile would still act on the selection captured when
-     * the process first started (the "QS connects the wrong server" bug). Seeded
-     * with [initial] so a cold start (a tile tap spins the process up) already has
-     * the persisted value on the very first synchronous read.
-     */
     val state: StateFlow<Settings> = upstream
         .onEach(snapshotStore::save)
         .stateIn(scope, SharingStarted.Eagerly, initial)
 
-    /**
-     * Canonical settings stream. Suspending callers wait for DataStore's first
-     * emission instead of acting on a startup-mirror fallback during migration.
-     */
     val flow: Flow<Settings> = upstream
 
     suspend fun setSelectedProfile(id: String?) {
@@ -582,7 +382,30 @@ class SettingsRepository(
     suspend fun setWgDnsThroughTunnel(value: Boolean) = edit { it[SettingsKeys.WG_DNS_TUNNEL] = value }
     suspend fun setAccentColor(argb: Long) = edit { it[SettingsKeys.ACCENT] = argb }
     suspend fun setPerAppMode(mode: PerAppMode) = edit { it[SettingsKeys.PERAPP_MODE] = mode.name }
+
+    suspend fun setPerAppModeRemembering(mode: PerAppMode) = edit {
+        if (mode == PerAppMode.OFF) {
+            val current = it[SettingsKeys.PERAPP_MODE]
+            if (current != null && current != PerAppMode.OFF.name) {
+                it[SettingsKeys.PERAPP_RESUME] = current
+            }
+        } else {
+            it[SettingsKeys.PERAPP_RESUME] = mode.name
+        }
+        it[SettingsKeys.PERAPP_MODE] = mode.name
+    }
+
+    suspend fun setSubscriptionNotes(value: Boolean) = edit { it[SettingsKeys.SUBSCRIPTION_NOTES] = value }
+    suspend fun setRootRedirect(value: Boolean) = edit { it[SettingsKeys.ROOT_REDIRECT] = value }
     suspend fun setPerAppPackages(pkgs: Set<String>) = edit { it[SettingsKeys.PERAPP_PKGS] = pkgs }
+
+    suspend fun setNetworkRules(value: Boolean) = edit { it[SettingsKeys.NETWORK_RULES] = value }
+
+    suspend fun setTravelMode(value: Boolean) = edit { it[SettingsKeys.TRAVEL_MODE] = value }
+
+    suspend fun setWifiProfileId(id: String) = edit { it[SettingsKeys.WIFI_PROFILE_ID] = id }
+
+    suspend fun setMobileProfileId(id: String) = edit { it[SettingsKeys.MOBILE_PROFILE_ID] = id }
     suspend fun setAutoConnect(value: Boolean) = edit { it[SettingsKeys.AUTO_CONNECT] = value }
     suspend fun setAutoFailover(value: Boolean) = edit { it[SettingsKeys.AUTO_FAILOVER] = value }
     suspend fun setLogLevel(value: String) = edit { it[SettingsKeys.LOG_LEVEL] = value }
@@ -629,13 +452,6 @@ class SettingsRepository(
     suspend fun setRuDirect(value: Boolean) = edit { it[SettingsKeys.RU_DIRECT] = value }
     suspend fun setCustomRuleSets(urls: List<String>) = edit { it[SettingsKeys.CUSTOM_RULE_SETS_STR] = urls.map { u -> u.trim() }.filter { u -> u.startsWith("http") }.joinToString("\n") }
 
-    // ---- «Оформление» ----
-    //
-    // One setter per knob, because 56 of the 60 controls are discrete taps. The four
-    // sliders must call theirs only from onValueChangeFinished: every write is a
-    // DataStore file rewrite plus a full JSON encode plus a synchronous
-    // SharedPreferences.commit() with an fsync, which is fine once per gesture and
-    // ruinous once per frame.
     suspend fun setAppearancePreview(value: Boolean) = edit { it[SettingsKeys.APPEARANCE_PREVIEW] = value }
     suspend fun setAppearancePreset(value: String) = edit { it[SettingsKeys.APPEARANCE_PRESET] = value.take(64) }
     suspend fun setCustomPresets(presets: List<NamedAppearance>) = edit { it[SettingsKeys.CUSTOM_PRESETS] = encodeCustomPresets(presets) }
@@ -703,22 +519,6 @@ class SettingsRepository(
     suspend fun setSysbarInk(value: String) = edit { it[SettingsKeys.SYSBAR_INK] = value }
     suspend fun setSplashTheme(value: Boolean) = edit { it[SettingsKeys.SPLASH_THEME] = value }
 
-    /**
-     * Apply a whole look (a preset tap, a pasted share code, «Сбросить оформление») in
-     * one transaction.
-     *
-     * The single edit is not a micro-optimisation: 53 individual setters would
-     * be 53 DataStore emissions, 53 JSON encodes, 53 fsynced mirror commits and 53 theme
-     * rebuilds, most of them showing a half-applied look on screen. One edit is one
-     * emission and one recomposition.
-     *
-     * [preset] is written in the same transaction so the "which look is active" label can
-     * never disagree with the look itself. Pass the preset's name when applying a named
-     * look; leave it at "custom" for a pasted code or a hand-built profile.
-     *
-     * The profile is sanitized here as well as on decode, so even a caller holding a
-     * hand-built AppearanceProfile cannot land an out-of-range number in the store.
-     */
     suspend fun applyAppearance(profile: AppearanceProfile, preset: String = "custom") {
         val p = profile.sanitized()
         edit { prefs ->
@@ -788,11 +588,6 @@ class SettingsRepository(
         }
     }
 
-    /**
-     * Backup "Replace" mode: writes every resolved setting in one DataStore
-     * transaction. Legacy backups only replace fields that were actually present;
-     * current backups pass null and replace the complete settings snapshot.
-     */
     suspend fun setAll(imported: Settings, importedFields: Set<String>? = null) {
         val s = SettingsRestore.merge(
             current = if (importedFields == null) imported else upstream.first(),
@@ -806,6 +601,7 @@ class SettingsRepository(
             p.advanceSelectedProfileRevision()
             p[SettingsKeys.ROUTING] = s.routingMode.name
             p[SettingsKeys.BYPASS_LAN] = s.bypassLan
+            p[SettingsKeys.PROXY_IP_ADDRESSES] = s.proxyIpAddresses.joinToString("\n")
             p[SettingsKeys.SERVICE_MODE] = s.serviceMode
             p[SettingsKeys.PROXY_PORT] = s.proxyPort
             p[SettingsKeys.PROXY_ALLOW_LAN] = s.proxyAllowLan
@@ -851,6 +647,13 @@ class SettingsRepository(
             p[SettingsKeys.DNS_ROUTING] = s.dnsRouting
             p[SettingsKeys.FAKE_DNS] = s.fakeDns
             p[SettingsKeys.RESET_CONNECTIONS_ON_NETWORK_CHANGE] = s.resetConnectionsOnNetworkChange
+            p[SettingsKeys.NETWORK_RULES] = s.networkRules
+            p[SettingsKeys.TRAVEL_MODE] = s.travelMode
+            p[SettingsKeys.WIFI_PROFILE_ID] = s.wifiProfileId
+            p[SettingsKeys.MOBILE_PROFILE_ID] = s.mobileProfileId
+            p[SettingsKeys.SUBSCRIPTION_NOTES] = s.subscriptionNotes
+            p[SettingsKeys.ROOT_REDIRECT] = s.rootRedirect
+            p[SettingsKeys.PERAPP_RESUME] = s.perAppResume.name
             p[SettingsKeys.AUTO_FAILOVER] = s.autoFailover
             p[SettingsKeys.APP_ICON] = s.appIcon
             p[SettingsKeys.CRASH_REPORTING] = s.crashReporting
@@ -859,11 +662,6 @@ class SettingsRepository(
             p[SettingsKeys.SNI_OVERRIDE] = s.sniOverride
             p[SettingsKeys.RU_DIRECT] = s.ruDirect
             p[SettingsKeys.CUSTOM_RULE_SETS_STR] = s.customRuleSets.map { it.trim() }.filter { it.startsWith("http") }.joinToString("\n")
-            // A field missing from here is the one silent failure in this file: it round
-            // trips through the backup JSON perfectly, so import "works", and it simply
-            // never reaches DataStore, the user restores a backup and that one setting
-            // is quietly the default. SetAllCoversEveryFieldTest walks the serial
-            // descriptor and fails on the omission.
             p[SettingsKeys.APPEARANCE_PREVIEW] = s.appearancePreview
             p[SettingsKeys.APPEARANCE_PRESET] = s.appearancePreset
             p[SettingsKeys.CUSTOM_PRESETS] = encodeCustomPresets(s.customPresets)

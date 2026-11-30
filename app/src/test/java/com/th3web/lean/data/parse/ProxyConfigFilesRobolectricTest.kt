@@ -8,31 +8,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.th3web.lean.data.model.Outbound
 
-/**
- * The config-FILE importers, and the mieru share links.
- *
- * Robolectric because the parsers use android.net.Uri and android.util.Base64, which are
- * "not mocked" stubs under plain JUnit. SDK 34 for the same reason as the sibling test.
- *
- * The fixtures are upstream's OWN documented examples wherever one exists, so these
- * assert against the formats as published rather than against my reading of them.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ProxyConfigFilesRobolectricTest {
-
-    // ------------------------------------------------------------ mieru links ----
-
-    /**
-     * The `mierus://` example from mieru's own docs/client-install.md.
-     *
-     * Note what this pins: the port is NOT in the authority, `port` and `protocol` repeat
-     * and pair positionally, and one link therefore yields FOUR endpoints. An earlier
-     * implementation here invented a `mieru://user:pass@host:port` shape that no tool
-     * emits, which parsed this link into a single server pointing at the wrong place.
-     */
     @Test
-    fun `mierus link yields one profile per port binding`() {
+    fun mierusLinkYieldsOneProfilePerPortBinding() {
         val link = "mierus://baozi:manlianpenfen@1.2.3.4?handshake-mode=HANDSHAKE_NO_WAIT" +
             "&mtu=1400&multiplexing=MULTIPLEXING_HIGH" +
             "&port=6666&port=9998-9999&port=6489&port=4896" +
@@ -52,20 +32,15 @@ class ProxyConfigFilesRobolectricTest {
         }
     }
 
-    /** A range's FIRST port is the one dialled, matching upstream's own Addr(). */
     @Test
-    fun `mierus port range takes the first port`() {
+    fun mierusPortRangeTakesTheFirstPort() {
         val profiles = ShareLinks.parseAll("mierus://u:p@example.com?profile=x&port=2012-2022&protocol=TCP")
         assertEquals(1, profiles.size)
         assertEquals(2012, (profiles[0].outbound as Outbound.Mieru).serverPort)
     }
 
-    /**
-     * The `mieru://` example from the same docs — base64 of a protobuf ClientConfig.
-     * Values here are the ones the docs say that link carries.
-     */
     @Test
-    fun `mieru protobuf link decodes to its endpoints`() {
+    fun mieruProtobufLinkDecodesToItsEndpoints() {
         val link = "mieru://CpsBCgdkZWZhdWx0ElgKBWJhb3ppEg1tYW5saWFucGVuZmVuGkA0MGFiYWM0MGY1" +
             "OWRhNTVkYWQ2YTk5ODMxYTUxMTY1MjJmYmM4MGUzODViYjFhYjE0ZGM1MmRiMzY4ZjczOGE0Gi8SCWxvY2Fs" +
             "aG9zdBoFCIo0EAIaDRACGgk5OTk5LTk5OTkaBQjZMhABGgUIoCYQASD4CioCCAQSB2RlZmF1bHQYnUYguAgw" +
@@ -82,24 +57,16 @@ class ProxyConfigFilesRobolectricTest {
         }
         assertEquals(listOf(6666, 9999, 6489, 4896), outbounds.map { it.serverPort })
         assertEquals(1400, outbounds[0].mtu)
-        // Pins the enum, which is UDP=1, TCP=2 in upstream's base.proto — the reverse of
-        // the conventional ordering. Assuming TCP=1 inverts the transport of every
-        // endpoint and produces servers that connect to nothing, with no parse error to
-        // show for it. With the mapping right, this protobuf link and the mierus:// one
-        // above describe the SAME four endpoints, which is the cross-check.
         assertEquals(listOf("TCP", "TCP", "UDP", "UDP"), outbounds.map { it.transport })
     }
 
-    /** Garbage after the scheme must yield nothing, not a half-built server. */
     @Test
-    fun `malformed mieru protobuf link yields nothing`() {
+    fun malformedMieruProtobufLinkYieldsNothing() {
         assertTrue(ShareLinks.parseAll("mieru://not-base64-at-all!!").isEmpty())
     }
 
-    // ------------------------------------------------------------- mieru JSON ----
-
     @Test
-    fun `mieru client json fans out profiles servers and port bindings`() {
+    fun mieruClientJsonFansOutProfilesServersAndPortBindings() {
         val text = """
             {
               "profiles": [{
@@ -130,9 +97,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals(1380, outbounds[0].mtu)
     }
 
-    /** domainName wins over ipAddress — upstream ignores the IP entirely when it is set. */
     @Test
-    fun `mieru json prefers the domain name over the ip`() {
+    fun mieruJsonPrefersTheDomainNameOverTheIp() {
         val text = """
             {"profiles":[{"profileName":"p","user":{"name":"u","password":"p"},
              "servers":[{"ipAddress":"1.2.3.4","domainName":"real.example.com",
@@ -144,15 +110,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals("real.example.com", out.server)
     }
 
-    // ------------------------------------------------------------- naive JSON ----
-
-    /**
-     * The pinned-IP shape: naive keeps the SNI hostname in `proxy` and maps it to the
-     * real address with host-resolver-rules. Losing that split would dial the SNI name
-     * directly and drop the pinning.
-     */
     @Test
-    fun `naive json splits the pinned ip from the sni host`() {
+    fun naiveJsonSplitsThePinnedIpFromTheSniHost() {
         val text = """
             {
               "listen": "socks://127.0.0.1:1080",
@@ -174,9 +133,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals(2, out.insecureConcurrency)
     }
 
-    /** Without a resolver rule the proxy host IS the server, and no SNI override applies. */
     @Test
-    fun `naive json without resolver rules uses the proxy host directly`() {
+    fun naiveJsonWithoutResolverRulesUsesTheProxyHostDirectly() {
         val text = """{"listen":"socks://127.0.0.1:1080","proxy":"quic://u:p@example.com:8443"}"""
 
         val out = ProxyConfigFiles.parse(text).single().outbound as Outbound.Naive
@@ -187,11 +145,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals(8443, out.serverPort)
     }
 
-    // -------------------------------------------------------------- mihomo YAML ----
-
-    /** The example from mieru's docs, which is also the mihomo documented shape. */
     @Test
-    fun `mihomo yaml mieru proxies import`() {
+    fun mihomoYamlMieruProxiesImport() {
         val text = """
             proxies:
               - name: server1
@@ -222,9 +177,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals("ducaiguozei", outbounds[0].username)
     }
 
-    /** Inline flow maps are as common in Clash configs as block entries. */
     @Test
-    fun `mihomo yaml flow style entries import`() {
+    fun mihomoYamlFlowStyleEntriesImport() {
         val text = """
             proxies:
               - {name: flow, type: mieru, server: 1.2.3.4, port: 9000, transport: TCP, username: u, password: p}
@@ -241,16 +195,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals("flow", profiles.single().name)
     }
 
-    /**
-     * A mixed file yields every entry, each as its own protocol.
-     *
-     * This used to assert the opposite — non-mieru entries were dropped — because the
-     * Clash branch only understood `type: mieru`. That is what made an ordinary panel
-     * .yaml import nothing at all. What still matters, and is asserted here, is that a
-     * neighbouring entry is never mangled INTO a mieru server.
-     */
     @Test
-    fun `mihomo yaml keeps every proxy type as itself`() {
+    fun mihomoYamlKeepsEveryProxyTypeAsItself() {
         val text = """
             proxies:
               - name: ss
@@ -279,14 +225,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals(9000, mieru.serverPort)
     }
 
-    /**
-     * The shape a panel actually hands out for these two protocols: a sing-box-style
-     * config keyed on `type`. Verbatim structure from a real «stealth» config, which
-     * imported NOTHING before — XrayConfig keys on `protocol`, the Xray spelling, so this
-     * file matched no importer at all and failed silently.
-     */
     @Test
-    fun `sing-box style config imports its mieru and naive outbounds`() {
+    fun singboxStyleConfigImportsItsMieruAndNaiveOutbounds() {
         val text = """
             {
               "inbounds": [
@@ -307,7 +247,6 @@ class ProxyConfigFilesRobolectricTest {
 
         val profiles = ProxyConfigFiles.parse(text)
 
-        // The selector and the direct outbound are routing plumbing, not servers.
         assertEquals(2, profiles.size)
         assertEquals(listOf("mieru-de", "naive-de"), profiles.map { it.name })
 
@@ -323,14 +262,11 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals(8443, naive.serverPort)
         assertEquals("https", naive.proto)
         assertEquals("u2", naive.username)
-        // server_name equals the address here, so there is nothing to override: an SNI
-        // identical to the host would only add a pointless resolver rule.
         assertEquals("", naive.sni)
     }
 
-    /** A server_name that DIFFERS from the address is a real SNI override and is kept. */
     @Test
-    fun `sing-box naive keeps an sni that differs from the address`() {
+    fun singboxNaiveKeepsAnSniThatDiffersFromTheAddress() {
         val text = """
             {"outbounds":[{"type":"naive","tag":"n","server":"1.2.3.4","server_port":443,
              "username":"u","password":"p","tls":{"server_name":"front.example.com"}}]}
@@ -342,16 +278,8 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals("front.example.com", out.sni)
     }
 
-    /**
-     * An ordinary panel .yaml — the case that used to import NOTHING.
-     *
-     * The Clash branch only ever looked for `type: mieru`, so every real-world export,
-     * which is vless/vmess/trojan/ss, produced an empty list and the UI reported «Не
-     * удалось разобрать файл». Reported on 4PDA as "a dozen .yaml tried, none accepted,
-     * .conf works fine".
-     */
     @Test
-    fun `clash yaml imports the ordinary protocols`() {
+    fun clashYamlImportsTheOrdinaryProtocols() {
         val text = """
             proxies:
               - name: "DE Reality"
@@ -398,7 +326,6 @@ class ProxyConfigFilesRobolectricTest {
         assertEquals("xtls-rprx-vision", vless.flow)
         assertEquals("www.microsoft.com", vless.tls?.serverName)
         assertEquals("chrome", vless.tls?.utlsFingerprint)
-        // reality-opts flattens into the entry, so its leaves are read by their own names.
         assertEquals("xh4pOJ0DHCE8mVJhSUxCUXjBTLZ3TbQOxTFXSyGoLg", vless.tls?.reality?.publicKey)
         assertEquals("6ba85179e30d4fc2", vless.tls?.reality?.shortId)
 
@@ -412,12 +339,10 @@ class ProxyConfigFilesRobolectricTest {
         val ss = out[2].outbound as Outbound.Shadowsocks
         assertEquals("aes-256-gcm", ss.method)
         assertEquals("ssword", ss.password)
-        // `rules:` ends the proxies block — it must not become a fourth server.
     }
 
-    /** An unrelated JSON must not be mistaken for one of these formats. */
     @Test
-    fun `unrelated json yields nothing`() {
+    fun unrelatedJsonYieldsNothing() {
         assertTrue(ProxyConfigFiles.parse("""{"outbounds":[{"type":"vless"}]}""").isEmpty())
         assertTrue(ProxyConfigFiles.parse("""{"hello":"world"}""").isEmpty())
     }

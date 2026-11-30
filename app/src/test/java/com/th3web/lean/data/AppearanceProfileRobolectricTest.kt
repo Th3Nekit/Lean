@@ -8,20 +8,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * The share code goes through android.util.Base64, which is a throwing stub on the bare
- * android.jar — Robolectric, SDK 34, per the project convention.
- *
- * A code is untrusted input by design: it arrives from a chat message. So the contract
- * under test is not "it round-trips" but "nothing a stranger can type gets past the
- * decoder unclamped".
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AppearanceProfileRobolectricTest {
-
     @Test
-    fun `a code round-trips a look exactly`() {
+    fun aCodeRoundtripsALookExactly() {
         val profile = AppearancePresets.Terminal.profile
 
         val code = profile.encode()
@@ -31,10 +22,7 @@ class AppearanceProfileRobolectricTest {
     }
 
     @Test
-    fun `a code carries only what the look changes`() {
-        // encodeDefaults = false is what makes this pasteable: an all-defaults look
-        // encodes an empty object. Assert the property, not a byte count that drifts
-        // with every knob added.
+    fun aCodeCarriesOnlyWhatTheLookChanges() {
         val default = AppearanceProfile.Default.encode()
         val terminal = AppearancePresets.Terminal.profile.encode()
 
@@ -44,7 +32,7 @@ class AppearanceProfileRobolectricTest {
     }
 
     @Test
-    fun `line wrapping inserted by a chat client does not break a code`() {
+    fun lineWrappingInsertedByAChatClientDoesNotBreakACode() {
         val profile = AppearancePresets.Paper.profile
         val code = profile.encode()
 
@@ -54,22 +42,19 @@ class AppearanceProfileRobolectricTest {
     }
 
     @Test
-    fun `foreign and damaged codes decode to null instead of throwing`() {
+    fun foreignAndDamagedCodesDecodeToNullInsteadOfThrowing() {
         assertNull(decodeAppearance(""))
         assertNull(decodeAppearance("hello"))
         assertNull(decodeAppearance("LEAN2:AAAA"))
         assertNull(decodeAppearance(APPEARANCE_CODE_PREFIX))
-        // Not base64 at all.
         assertNull(decodeAppearance(APPEARANCE_CODE_PREFIX + "!!!!"))
-        // Valid base64, not a deflate stream.
         assertNull(decodeAppearance(APPEARANCE_CODE_PREFIX + "A".repeat(64)))
-        // Half-copied out of a chat.
         val truncated = AppearancePresets.Warm.profile.encode()
         assertNull(decodeAppearance(truncated.take(truncated.length / 2)))
     }
 
     @Test
-    fun `a hand-edited code is clamped, never trusted`() {
+    fun aHandeditedCodeIsClampedNeverTrusted() {
         val hostile = AppearanceProfile(
             themeMode = "neon",
             contrastLevel = 99,
@@ -105,17 +90,14 @@ class AppearanceProfileRobolectricTest {
         assertEquals(AppearanceRanges.MINUTE_MIN, decoded.themeSchedFrom)
         assertEquals("normal", decoded.cornerStyle)
         assertEquals("normal", decoded.haptics)
-        // Unknown family falls back per ROLE, not to one shared default.
         assertEquals("onest", decoded.fontBody)
-        // Thresholds come back strictly ascending even though they arrived reversed.
         assertTrue(decoded.latT1 < decoded.latT2)
         assertTrue(decoded.latT2 < decoded.latT3)
-        // Unknown slot dropped; a translucent override forced opaque.
         assertEquals(mapOf(AppearanceRoles.BACKGROUND to 0xFF112233L), decoded.roleOverrides)
     }
 
     @Test
-    fun `the first preset reproduces the shipping look and no preset needs sanitizing`() {
+    fun theFirstPresetReproducesTheShippingLookAndNoPresetNeedsSanitizing() {
         assertEquals(AppearanceProfile(), AppearancePresets.Steel.profile)
         assertEquals(7, AppearancePresets.all.size)
         AppearancePresets.all.forEach {
@@ -124,7 +106,7 @@ class AppearanceProfileRobolectricTest {
     }
 
     @Test
-    fun `the saved-look library round-trips and stays capped`() {
+    fun theSavedlookLibraryRoundtripsAndStaysCapped() {
         val many = (1..15).map { NamedAppearance("Образ $it", AppearanceProfile(textScale = 110)) }
 
         val decoded = decodeCustomPresets(encodeCustomPresets(many))
@@ -137,7 +119,7 @@ class AppearanceProfileRobolectricTest {
     }
 
     @Test
-    fun `recent accents keep order, drop duplicates and stay opaque`() {
+    fun recentAccentsKeepOrderDropDuplicatesAndStayOpaque() {
         val csv = formatRecentAccents(listOf(0x0098D1A6L, 0xFF98D1A6L, 0xFF9FD2CBL))
 
         assertEquals(listOf(0xFF98D1A6L, 0xFF9FD2CBL), parseRecentAccents(csv))
@@ -146,7 +128,7 @@ class AppearanceProfileRobolectricTest {
     }
 
     @Test
-    fun `mergeInto replaces the look and nothing else`() {
+    fun mergeIntoReplacesTheLookAndNothingElse() {
         val current = Settings(
             selectedProfileId = "keep-me",
             remoteDns = "https://keep.example/dns-query",

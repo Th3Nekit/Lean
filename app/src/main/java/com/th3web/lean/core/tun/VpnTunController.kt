@@ -20,22 +20,10 @@ data class TunRuntimePolicy(
     val killSwitch: Boolean,
     val perAppMode: PerAppMode,
     val perAppPackages: Set<String>,
-    /**
-     * «WireGuard MTU», which until now reached only the sing-box side.
-     *
-     * The dialog is titled for the protocol, not for one implementation of it, and the
-     * setting is the one lever a user has against a path that cannot carry full-size
-     * packets, the failure where a tunnel handshakes, passes a few kilobytes and then
-     * goes quiet, because everything small got through and the first full-size frame did
-     * not. AmneziaWG took its MTU from the profile instead, so on that engine the knob did
-     * nothing at all.
-     *
-     * Defaulted so the many call sites that build a policy for a test stay untouched.
-     */
     val wgMtu: Int = DEFAULT_WG_MTU,
+    val proxyIpAddresses: List<String> = emptyList(),
 )
 
-/** Matches SettingsDefaults.WG_MTU; the value that fragments on no network. */
 const val DEFAULT_WG_MTU = 1280
 
 class VpnTunController(
@@ -126,13 +114,6 @@ class VpnTunController(
         underlyingNetwork = null
     }
 
-    /**
-     * Bounded. This runs from `Service.onDestroy` (on the main thread) and
-     * the owner thread it waits for may be parked inside `establish()` or a native call
-     * that is not coming back. An unbounded wait there is an ANR and a service that can
-     * never finish dying. The descriptor is released by the kernel when the process goes,
-     * so giving up on a hung owner is strictly better than hanging with it.
-     */
     override fun close() {
         val cleanup = executor.submit {
             onOwnerThread.set(true)
@@ -186,10 +167,6 @@ class VpnTunController(
                     ),
                 )
             }
-            // The tunnel's own DNS survives the LAN bypass. See [TunRouteRepair]: a
-            // WireGuard peer's DNS server is a remote address inside a private range, so
-            // excluding 10/8 sent every query out through the physical network, a tunnel
-            // that connects, hands the system a resolver, and resolves nothing.
             TunRouteRepair.restore(routes, excludes, dnsServers).forEach { prefix ->
                 builder.addRoute(prefix.address, prefix.prefixLength)
                 CoreManager.appendLog(
@@ -198,6 +175,10 @@ class VpnTunController(
                 )
             }
         }
+
+        ProxyAddressRoutes.hostRoutes(runtimePolicy.proxyIpAddresses)
+            .filter { runtimePolicy.ipv6Enabled || it.prefixLength == 32 }
+            .forEach { builder.addRoute(it.address, it.prefixLength) }
 
         when (runtimePolicy.perAppMode) {
             PerAppMode.INCLUDE -> {
@@ -246,10 +227,6 @@ class VpnTunController(
         return try {
             task.get()
         } catch (execution: ExecutionException) {
-            // Hand back the failure that actually happened. Wrapped, every fault from this
-            // class reached the log as "java.util.concurrent.ExecutionException:
-            // java.lang.IllegalStateException: …", and a caller that wanted to tell one
-            // kind of failure from another had to read the text to do it.
             throw execution.cause ?: execution
         }
     }
@@ -266,7 +243,6 @@ class VpnTunController(
     private companion object {
         const val SESSION_NAME = "Lean"
 
-        /** Long enough for an orderly close, far short of the main-thread ANR budget. */
         const val CLOSE_TIMEOUT_MS = 2_000L
         val PRIVATE_NETWORKS = listOf(
             IpPrefix("10.0.0.0", 8),

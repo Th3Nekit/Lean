@@ -214,28 +214,36 @@
       }
     },
     "xray": {
-      "version": "26.3.27",
+      "version": "26.10.21",
       "license": "MPL-2.0",
       "soName": "libxray.so",
       "entryInArchive": "xray",
       "abis": {
         "arm64-v8a": {
-          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-android-arm64-v8a.zip",
-          "sha256": "57149ffd48b629c07bf76938e73ab2729fde5910091497eab3e93d1c190f4c1b"
+          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.21/Xray-android-arm64-v8a.zip",
+          "sha256": "d81604f35a56c98ea6091142c1c744f4895c7384bc2e1c85cd910612c70794e9"
+        },
+        "armeabi-v7a": {
+          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.21/Xray-linux-arm32-v7a.zip",
+          "sha256": "89978508fa2ebb4a1e661f2c6ed51d241c4091b3cd17f4c65fdf20baae7dedac"
+        },
+        "x86_64": {
+          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.21/Xray-android-amd64.zip",
+          "sha256": "58546b1a2711164dc0db9b847fca3d3d6829b2631ab8d6105dc6790a26c80934"
         }
       },
       "source": {
         "repository": "https://github.com/XTLS/Xray-core",
-        "tag": "v26.3.27",
-        "archive": "https://codeload.github.com/XTLS/Xray-core/tar.gz/refs/tags/v26.3.27",
-        "archiveSha256": "992a4997e6bb846d11469435d687f99ef812fcde1e0a009bb8e95189ea20331d",
+        "tag": "v26.10.21",
+        "archive": "https://codeload.github.com/XTLS/Xray-core/tar.gz/refs/tags/v26.10.21",
+        "archiveSha256": "44ef4874529a03848c90f1fdcfb763350fbc5f1de741ec90e0024d651df25650",
         "package": "./main",
         "go": {
-          "version": "1.26.3",
+          "version": "1.27.3",
           "linuxAmd64": {
-            "file": "go1.26.3.linux-amd64.tar.gz",
-            "url": "https://go.dev/dl/go1.26.3.linux-amd64.tar.gz",
-            "sha256": "2b2cfc7148493da5e73981bffbf3353af381d5f93e789c82c79aff64962eb556"
+            "file": "go1.27.3.linux-amd64.tar.gz",
+            "url": "https://go.dev/dl/go1.27.3.linux-amd64.tar.gz",
+            "sha256": "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
           }
         }
       }

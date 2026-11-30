@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [26])
 class DefaultNetworkMonitorRobolectricTest {
     @Test
-    fun `startup without a physical network waits for a callback`() {
+    fun startupWithoutAPhysicalNetworkWaitsForACallback() {
         val monitor = DefaultNetworkMonitor(RuntimeEnvironment.getApplication())
 
         try {

@@ -55,18 +55,6 @@ import com.th3web.lean.ui.theme.leanBackground
 import com.th3web.lean.ui.theme.rememberTapHaptic
 import com.th3web.lean.ui.tr
 
-/**
- * «Почему не работает»: five measurements of what this provider does to a connection, and
- * the settings that follow from them.
- *
- * The screen exists because the support conversation it replaces is always the same one.
- * A user says "не работает", and the next twenty messages are guesses: try another
- * server, turn on fragmentation, change DNS, switch protocol. Every one of those guesses
- * corresponds to a fault that can be measured in under a minute ([DpiProbe]), so the
- * screen measures them and then offers to apply exactly what the evidence calls for —
- * nothing more, which is why a clean network comes back with "дело не в провайдере" and
- * no buttons.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiagnosticsScreen(
@@ -157,7 +145,6 @@ fun DiagnosticsScreen(
     }
 }
 
-/** One measurement: a coloured dot, what was tested, and the evidence under it. */
 @Composable
 private fun FindingRow(finding: DpiProbe.Finding) {
     val color = when (finding.verdict) {
@@ -165,10 +152,6 @@ private fun FindingRow(finding: DpiProbe.Finding) {
         DpiProbe.Verdict.Blocked -> LeanColors.Error
         DpiProbe.Verdict.Unknown -> LeanColors.TextTertiary
     }
-    // No enter transition here, deliberately: rows are added to the list as each probe
-    // lands, and AnimatedVisibility given a constant `true` composes already-visible and
-    // plays nothing — it would be decoration that does not exist. The list's own item
-    // placement animates them in.
     run {
         LeanGroup {
             Row(
@@ -194,15 +177,6 @@ private fun FindingRow(finding: DpiProbe.Finding) {
     }
 }
 
-/**
- * The advice, and the one button that acts on it.
- *
- * The button appears only when at least one line is actionable, and what it writes is
- * derived from the findings rather than from a fixed list, so «Применить» cannot turn on
- * fragmentation on a network where nothing was found to be filtered. After it has run the
- * card says what is left for the user to do — reconnect — because a setting that needs a
- * new session and does not say so reads as a button that did nothing.
- */
 @Composable
 private fun AdviceCard(
     advice: List<DiagnosticsViewModel.Advice>,
@@ -249,13 +223,6 @@ private fun AdviceCard(
     }
 }
 
-/**
- * The screen's button.
- *
- * 0.97 on press over 140 ms, the same feedback the speed screen's button gives: a
- * pressable thing has to answer the finger, and the scale is small enough to read as
- * acknowledgement rather than as motion.
- */
 @Composable
 private fun ActionButton(label: String, primary: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -285,5 +252,4 @@ private fun ActionButton(label: String, primary: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** The same strong ease-out the other new screens use; see the note in SpeedTestScreen. */
 private val EaseOutStrongDiag = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)

@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 class SettingsRepositorySelectedProfileOwnershipRobolectricTest {
     @Test
-    fun `direct selected profile write invalidates stale owned rollback`() = runBlocking {
+    fun directSelectedProfileWriteInvalidatesStaleOwnedRollback() = runBlocking {
         withRepository("direct_write") { repository ->
             repository.setSelectedProfile("previous")
             val owner = repository.writeSelectedProfileOwned("profile-n")
@@ -35,7 +35,7 @@ class SettingsRepositorySelectedProfileOwnershipRobolectricTest {
     }
 
     @Test
-    fun `same-value direct write also invalidates stale owned rollback`() = runBlocking {
+    fun samevalueDirectWriteAlsoInvalidatesStaleOwnedRollback() = runBlocking {
         withRepository("aba_write") { repository ->
             repository.setSelectedProfile("previous")
             val owner = repository.writeSelectedProfileOwned("profile-n")
@@ -48,7 +48,7 @@ class SettingsRepositorySelectedProfileOwnershipRobolectricTest {
     }
 
     @Test
-    fun `owned rollback restores snapshot when no newer writer exists`() = runBlocking {
+    fun ownedRollbackRestoresSnapshotWhenNoNewerWriterExists() = runBlocking {
         withRepository("owned_rollback") { repository ->
             repository.setSelectedProfile("previous")
             val owner = repository.writeSelectedProfileOwned("profile-n")

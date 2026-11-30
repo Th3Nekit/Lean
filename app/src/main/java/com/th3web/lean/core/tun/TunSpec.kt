@@ -96,16 +96,6 @@ object TunSpecParser {
     private fun JsonObject.prefixes(key: String, family: AddressFamily): List<IpPrefix> =
         strings(key).map { parsePrefix(it, family) }
 
-    /**
-     * Reads a string / array-of-strings field, dropping JSON nulls.
-     *
-     * The null handling is what matters: in kotlinx.serialization `JsonNull` is a
-     * [JsonPrimitive], and its `content` is the four-character string "null". So a field
-     * the core legitimately serialises as null, `Inet6Address` whenever IPv6 is off,
-     * arrives as the literal address "null" and fails [parsePrefix] with
-     * `Invalid CIDR: null`. That throws out of the OpenTun callback, so the core cannot
-     * configure the interface and no config connects at all.
-     */
     private fun JsonObject.strings(key: String): List<String> = when (val element = this[key]) {
         is JsonArray -> element.mapNotNull { it.stringOrNull() }
         is JsonPrimitive -> listOfNotNull(element.stringOrNull())
@@ -124,7 +114,6 @@ object TunSpecParser {
     private fun JsonObject.int(key: String, fallback: Int): Int =
         (this[key] as? JsonPrimitive)?.intOrNull ?: fallback
 
-    /** Same JsonNull guard as [strings]: a null host must read as absent, not as "null". */
     private fun JsonObject.string(key: String): String =
         this[key]?.stringOrNull().orEmpty()
 

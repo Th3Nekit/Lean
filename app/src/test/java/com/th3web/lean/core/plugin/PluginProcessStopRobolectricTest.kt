@@ -10,23 +10,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * Stopping a helper that never got as far as running.
- *
- * The ordinary case, not an edge one: a device with no binary for its ABI, a helper that
- * failed to restart, a connect abandoned before the process was up. Cleanup used to
- * return early there — leaving the generated config on disk, which is a file with the
- * node's credentials in it.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PluginProcessStopRobolectricTest {
-
     @get:Rule
     val folder = TemporaryFolder()
 
     @Test
-    fun `stopping a helper that never started still removes its config`() {
+    fun stoppingAHelperThatNeverStartedStillRemovesItsConfig() {
         val work = folder.newFolder("work")
         val config = File(work, "naive.json").apply { writeText("""{"listen":"socks://127.0.0.1:1"}""") }
         val process = PluginProcess(
@@ -38,8 +29,6 @@ class PluginProcessStopRobolectricTest {
             workingDirectory = work,
         )
 
-        // No binary is unpacked under Robolectric, so start() cannot have left a process
-        // behind — exactly the state the early return used to walk out of.
         runCatching { process.start() }
         process.stop()
 

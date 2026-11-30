@@ -45,29 +45,6 @@ import com.th3web.lean.ui.theme.LeanOptions
 import com.th3web.lean.ui.theme.LeanType
 import com.th3web.lean.ui.theme.leanGlass
 
-/**
- * Settings building blocks: LeanGroup / LeanNavItem /
- * LeanToggleItem / LeanSectionLabel / LeanDivider plus the [LeanBadge] icon
- * tile. Idiomatic MD3: groups are `surfaceContainer` cards, rows are stock
- * [ListItem]s with the default ripple, toggles are stock scheme [Switch]es
- * (checked track = primary), and hue lives only in the quietly tinted badge
- * glyphs on neutral tiles.
- *
- * Every «Оформление» knob these blocks answer to is read from [LeanMetrics] /
- * [LeanOptions] inside the composable, never hoisted to a file-level `val`, which would
- * freeze it at class load on whatever look was active first.
- */
-
-/**
- * Rounded-square icon tile: neutral [LeanColors.SurfaceElevated] fill,
- * [LeanCorner.Badge] (11dp), no border; the glyph carries the (whisper-quiet)
- * tint passed by the caller, the signature restrained look.
- *
- * The default size is «Плотность» (34 / 38 / 44dp), and is the loudest thing that knob
- * does, every settings row, every hub tile and every subscription header leads with one.
- * Call-sites that pass an explicit size (the 42dp hub tiles, the 36dp Auto hero) are
- * making a composition decision, not a density one, and keep it.
- */
 @Composable
 fun LeanBadge(icon: LeanIcon, tint: Color, size: Dp = LeanMetrics.badgeSize) {
     Box(
@@ -81,26 +58,46 @@ fun LeanBadge(icon: LeanIcon, tint: Color, size: Dp = LeanMetrics.badgeSize) {
     }
 }
 
-/**
- * An MD3 card grouping settings rows, `shapes.large` on `surfaceContainer` with an
- * `outlineVariant` hairline at the «Контуры» width, no shadow.
- */
+@Composable
+fun NewTag() {
+    Box(
+        Modifier
+            .clip(LeanCorner.Tag)
+            .background(LeanColors.Accent.copy(alpha = 0.16f))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    ) {
+        Text("New", color = LeanColors.Accent, style = LeanType.tagBadge, maxLines = 1)
+    }
+}
+
+@Composable
+private fun RowTitle(title: String, isNew: Boolean) {
+    if (!isNew) {
+        Text(title, color = LeanColors.TextPrimary, style = LeanType.rowTitle)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            color = LeanColors.TextPrimary,
+            style = LeanType.rowTitle,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(8.dp))
+        NewTag()
+    }
+}
+
 @Composable
 fun LeanGroup(content: @Composable ColumnScope.() -> Unit) {
     val outline = LeanMetrics.outlineWidth
     val shape = MaterialTheme.shapes.large
     Card(
-        // «Стекло» paints the card itself, so the Card's own container must go
-        // transparent, otherwise the opaque fill sits on top of the backdrop the glass
-        // just drew and nothing shows through. [leanGlass] falls back to exactly this
-        // fill when glass is off or there is no picture to see through.
         modifier = Modifier
             .fillMaxWidth()
             .leanGlass(shape, MaterialTheme.colorScheme.surfaceContainer),
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        // null, not a zero-width stroke: Card hands the border straight to Modifier.border,
-        // which still installs a draw node at 0dp.
         border = if (outline > 0.dp) {
             BorderStroke(outline, MaterialTheme.colorScheme.outlineVariant)
         } else {
@@ -110,31 +107,15 @@ fun LeanGroup(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-/**
- * «Подписи разделов заглавными», decided in one place, three composables render a
- * section label (this file, the Servers screen, the traffic strip), and a knob that
- * reached two of them would be worse than no knob.
- */
 internal fun leanSectionText(text: String): String =
     if (LeanOptions.sectionCaps) text.uppercase() else text
 
-/**
- * The tracking travels with the casing. 0.13em is part of the caps treatment, carried
- * over onto a lower-case label it reads as artificially spaced-out text rather than as a
- * label. `Unspecified` resolves to zero at layout, which is also how the style avoids
- * naming an `sp` literal outside Type.kt.
- */
 internal fun leanSectionStyle(): TextStyle = if (LeanOptions.sectionCaps) {
     LeanType.sectionLabel
 } else {
     LeanType.sectionLabel.copy(letterSpacing = TextUnit.Unspecified)
 }
 
-/**
- * section label, [LeanType.sectionLabel] in [LeanColors.Accent] (primary): the
- * quiet accent structure moment. Sits on the raw background, outside cards; 24dp section
- * break above, 8dp to the first card below.
- */
 @Composable
 fun LeanSectionLabel(text: String) {
     Text(
@@ -145,11 +126,6 @@ fun LeanSectionLabel(text: String) {
     )
 }
 
-/**
- * Trailing value pill: [LeanCorner.ValuePill] (9dp), neutral
- * [LeanColors.SurfaceElevated] fill, no border, [LeanType.valuePill] (tnum)
- * in [LeanColors.TextSecondary].
- */
 @Composable
 private fun ValuePill(value: String) {
     Box(
@@ -162,26 +138,10 @@ private fun ValuePill(value: String) {
     }
 }
 
-/** What [LeanMetrics.rowPadV] holds at «обычная», the zero point of the delta below. */
 private val StockRowPadV = 12.dp
 
-/**
- * The row padding «Плотность» is currently asking for, expressed as what can be added to
- * a stock [ListItem].
- *
- * [ListItem] enforces its own 56/72/88dp minimum height and exposes no way to lower it,
- * so the compact step cannot come from here: it is carried by the smaller [LeanBadge],
- * the tighter section padding and the shorter divider inset instead. Growing works
- * fine, which is the direction `comfortable` needs.
- */
 private fun rowExtraPadding(): Dp = (LeanMetrics.rowPadV - StockRowPadV).coerceAtLeast(0.dp)
 
-/**
- * Navigation row: a transparent [ListItem] on a default-ripple
- * clickable, leading [LeanBadge], headline [LeanType.rowTitle], supporting
- * [LeanType.meta], trailing [ValuePill] + 16dp chevron in
- * [LeanColors.TextTertiary].
- */
 @Composable
 fun LeanNavItem(
     icon: LeanIcon,
@@ -189,17 +149,17 @@ fun LeanNavItem(
     title: String,
     subtitle: String? = null,
     value: String? = null,
+    isNew: Boolean = false,
     onClick: () -> Unit,
 ) {
     ListItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            // After clickable, so the ripple still covers the whole row.
             .padding(vertical = rowExtraPadding()),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { LeanBadge(icon, tint) },
-        headlineContent = { Text(title, color = LeanColors.TextPrimary, style = LeanType.rowTitle) },
+        headlineContent = { RowTitle(title, isNew) },
         supportingContent = subtitle?.let {
             { Text(it, color = LeanColors.TextSecondary, style = LeanType.meta) }
         },
@@ -215,12 +175,6 @@ fun LeanNavItem(
     )
 }
 
-/**
- * Toggle row: same transparent [ListItem] with a stock scheme [Switch]
- * (no color overrides, checked track = primary). The whole row is toggleable
- * with [Role.Switch] semantics, and flipping it is one of the two places in the app that
- * speak to the vibrator (see [leanHaptic]).
- */
 @Composable
 fun LeanToggleItem(
     icon: LeanIcon,
@@ -228,6 +182,7 @@ fun LeanToggleItem(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
+    isNew: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -246,7 +201,7 @@ fun LeanToggleItem(
             .padding(vertical = rowExtraPadding()),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { LeanBadge(icon, tint) },
-        headlineContent = { Text(title, color = LeanColors.TextPrimary, style = LeanType.rowTitle) },
+        headlineContent = { RowTitle(title, isNew) },
         supportingContent = subtitle?.let {
             { Text(it, color = LeanColors.TextSecondary, style = LeanType.meta) }
         },
@@ -254,23 +209,6 @@ fun LeanToggleItem(
     )
 }
 
-/**
- * Single-choice row, the vertical alternative to [SegmentedControl] for a set of
- * options that a horizontal strip cannot serve: more than 3-4 of them, labels too long to
- * survive one line, or options that each need a sentence of their own to be choosable at
- * all. Same transparent [ListItem] as [LeanNavItem]/[LeanToggleItem] with a stock scheme
- * [RadioButton] trailing it, so a card of these reads as one more settings group rather
- * than as a new kind of control.
- *
- * Being a plain composition of the same primitives is the whole of it: it inherits every
- * «Оформление» knob for free, [LeanBadge] follows «Плотность», [LeanType.rowTitle]/
- * [LeanType.meta] follow «Шрифты»/«Размер текста»/«Жирность», the [RadioButton] and the
- * badge tint follow the accent, and the surrounding [LeanGroup] carries «Скругления» and
- * «Контуры». Nothing here hardcodes a size, colour or shape that a knob owns.
- *
- * The whole row is the target with [Role.RadioButton] semantics, and it taps the vibrator
- * exactly like [LeanToggleItem] does: a selection is a state change too.
- */
 @Composable
 fun LeanChoiceItem(
     icon: LeanIcon,
@@ -278,6 +216,7 @@ fun LeanChoiceItem(
     title: String,
     subtitle: String? = null,
     selected: Boolean,
+    isNew: Boolean = false,
     onSelect: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -289,8 +228,6 @@ fun LeanChoiceItem(
                 selected = selected,
                 role = Role.RadioButton,
                 onClick = {
-                    // Re-picking the current option is not a state change, so it must not
-                    // buzz: the tick is feedback for something having changed.
                     if (!selected) {
                         haptics.leanHaptic(strength)
                         onSelect()
@@ -300,23 +237,14 @@ fun LeanChoiceItem(
             .padding(vertical = rowExtraPadding()),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { LeanBadge(icon, tint) },
-        headlineContent = { Text(title, color = LeanColors.TextPrimary, style = LeanType.rowTitle) },
+        headlineContent = { RowTitle(title, isNew) },
         supportingContent = subtitle?.let {
             { Text(it, color = LeanColors.TextSecondary, style = LeanType.meta) }
         },
-        // onClick = null: the row above already owns the click and the semantics, so the
-        // control must not announce itself as a second, separately-focusable target.
         trailingContent = { RadioButton(selected = selected, onClick = null) },
     )
 }
 
-/**
- * «Вибро-отклик», the app's only mapping from the setting to a platform effect.
- *
- * `LongPress` is the firm confirmation tick a state change deserves; `TextHandleMove` is
- * the platform's lightest defined effect and the only honest "light" available without
- * dropping to `Vibrator` and an API-level ladder.
- */
 internal fun HapticFeedback.leanHaptic(strength: String) {
     when (strength) {
         "none" -> Unit
@@ -325,14 +253,6 @@ internal fun HapticFeedback.leanHaptic(strength: String) {
     }
 }
 
-/**
- * Hairline rule at the content indent, dividers start at the text column, not the badge
- * column, and the indent is derived from the badge size so it keeps doing that at every
- * density (a fixed 62dp drifts off the text the moment the badge is 44dp).
- *
- * With «Разделители» off it becomes a [Spacer] of the same 1dp: hiding the rules must not
- * re-flow every card they used to separate.
- */
 @Composable
 fun LeanDivider() {
     if (!LeanOptions.showDividers) {

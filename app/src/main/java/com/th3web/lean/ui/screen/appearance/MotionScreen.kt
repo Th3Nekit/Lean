@@ -21,13 +21,6 @@ import com.th3web.lean.ui.screen.rememberLook
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.tr
 
-/**
- * «Движение», how much the interface animates, and whether the system gets a veto.
- *
- * The showcase reacts to «Анимации» immediately: at `off` its two infinite transitions are
- * not merely stopped, they are never created, so the knob is visible as the sweeping arc
- * going still the moment it is tapped.
- */
 @Composable
 fun AppearanceMotionScreen(onBack: () -> Unit) {
     val repo = LeanApp.instance.settings

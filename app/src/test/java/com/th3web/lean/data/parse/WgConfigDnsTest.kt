@@ -10,7 +10,7 @@ import com.th3web.lean.data.model.Outbound
 
 class WgConfigDnsTest {
     @Test
-    fun `import keeps only literal dns addresses in order`() {
+    fun importKeepsOnlyLiteralDnsAddressesInOrder() {
         val parsed = checkNotNull(
             WgConfig.parse(
                 """
@@ -32,7 +32,7 @@ class WgConfigDnsTest {
     }
 
     @Test
-    fun `legacy store without dns decodes and new store round trips dns`() {
+    fun legacyStoreWithoutDnsDecodesAndNewStoreRoundTripsDns() {
         val legacy =
             """{"profiles":[{"id":"p","name":"AWG","outbound":{"type":"wireguard","server":"vpn.example","serverPort":51820,"privateKey":"synthetic","peerPublicKey":"synthetic","localAddresses":["10.0.0.2/32"],"awg":{"jc":4}}}]}"""
         val decoded = StoreCodec.decodeStore(legacy)

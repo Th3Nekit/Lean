@@ -10,12 +10,7 @@ import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 import java.io.File
 
-/**
- * Pure-JVM (no Context, no Robolectric) coverage of the extracted load/decode/.bak
- * recovery + write path. Runs in the existing testDebugUnitTest gate with no new deps.
- */
 class StoreCodecTest {
-
     @get:Rule val tmp = TemporaryFolder()
 
     private fun profile(name: String, host: String) = Profile(
@@ -29,8 +24,6 @@ class StoreCodecTest {
     private fun validStore() = StoreData(profiles = listOf(profile("S1", "1.2.3.4")))
 
     private fun encode(d: StoreData) = Serialization.json.encodeToString(StoreData.serializer(), d)
-
-    // ---- decodeStore ----
 
     @Test fun decodeStore_null_is_cleanAbsent_notDegraded() {
         val r = StoreCodec.decodeStore(null)
@@ -52,8 +45,6 @@ class StoreCodecTest {
         assertTrue("present-but-unreadable bytes must be degraded", r.degraded)
         assertFalse("present bytes are NOT absent", r.absent)
     }
-
-    // ---- loadFrom (.bak recovery) ----
 
     @Test fun loadFrom_absentBoth_isCleanAbsent_notDegraded() {
         val r = StoreCodec.loadFrom(File(tmp.root, "store.json"), File(tmp.root, "store.json.bak"))
@@ -92,8 +83,6 @@ class StoreCodecTest {
         assertFalse(r.absent)
     }
 
-    // ---- anti-wipe / degraded decision rules (pure, no IO) ----
-
     @Test fun shouldPersist_blocksEmptyWriteWhileDegradedAndNeverHadData() {
         assertFalse(StoreCodec.shouldPersist(degraded = true, everHadData = false, data = StoreData()))
     }
@@ -106,8 +95,6 @@ class StoreCodecTest {
         assertTrue(StoreCodec.shouldPersist(degraded = false, everHadData = false, data = StoreData()))
     }
 
-    // M5: a user "delete all" in a degraded session (data WAS present) must persist,
-    // else the deleted servers resurrect on the next launch.
     @Test fun shouldPersist_allowsUserDeleteAllInDegradedSessionOnceHadData() {
         assertTrue(StoreCodec.shouldPersist(degraded = true, everHadData = true, data = StoreData()))
     }
@@ -117,25 +104,21 @@ class StoreCodecTest {
         assertTrue(StoreCodec.shouldSnapshotBak(degraded = false))
     }
 
-    // ---- end-to-end: degraded load must not clobber the good .bak (real File IO) ----
-
     @Test fun degradedLoad_thenLatencyBurstWrite_doesNotClobberGoodBak() {
         val main = File(tmp.root, "store.json")
         val bak = File(tmp.root, "store.json.bak")
         val tmpF = File(tmp.root, "store.json.tmp")
         val good = validStore()
 
-        // main lossy AND .bak also lossy -> degraded load.
         main.writeText("{\"profiles\":[{\"na")
         bak.writeText("{\"profiles\":[{\"bad")
         val degraded = StoreCodec.loadFrom(main, bak)
         assertTrue(degraded.degraded)
 
-        // Re-establish a known-good .bak, then act as a degraded latency-burst write.
         bak.writeText(encode(good))
         StoreCodec.writeStore(
             data = degraded.data, file = main, bak = bak, tmp = tmpF,
-            snapshotBak = StoreCodec.shouldSnapshotBak(degraded = true), // => false
+            snapshotBak = StoreCodec.shouldSnapshotBak(degraded = true),
         )
         assertEquals(
             "degraded latency-burst write must not clobber the good .bak",
@@ -152,36 +135,26 @@ class StoreCodecTest {
         main.writeText(encode(v1))
         StoreCodec.writeStore(v2, main, bak, tmpF, snapshotBak = StoreCodec.shouldSnapshotBak(degraded = false))
         assertEquals("clean write installs new data", v2, StoreCodec.decodeStore(main.readText()).data)
-        // M4: .bak is snapshotted from the JUST-WRITTEN good data (tmp), never the
-        // on-disk main — so it is always a copy of good data (here == v2), never torn.
         assertEquals("clean write snapshots the just-written good data to .bak", v2, StoreCodec.decodeStore(bak.readText()).data)
     }
 
-    // M4: after recovering from a good .bak (main torn), the FIRST write must heal the
-    // torn main AND keep the .bak good — never copy the torn main over the good .bak.
     @Test fun recoveryThenWrite_healsMainAndKeepsBakGood() {
         val main = File(tmp.root, "store.json")
         val bak = File(tmp.root, "store.json.bak")
         val tmpF = File(tmp.root, "store.json.tmp")
         val good = validStore()
 
-        main.writeText("{\"profiles\":[{\"tor")       // torn main
-        bak.writeText(encode(good))                    // good .bak
+        main.writeText("{\"profiles\":[{\"tor")
+        bak.writeText(encode(good))
         val loaded = StoreCodec.loadFrom(main, bak)
         assertEquals(good, loaded.data)
         assertFalse("recovered-from-bak load is clean", loaded.degraded)
 
-        // First write after recovery (degraded=false -> snapshotBak=true).
         StoreCodec.writeStore(loaded.data, main, bak, tmpF, snapshotBak = StoreCodec.shouldSnapshotBak(degraded = false))
         assertEquals("torn main healed", good, StoreCodec.decodeStore(main.readText()).data)
         assertEquals("good .bak preserved (not clobbered by torn main)", good, StoreCodec.decodeStore(bak.readText()).data)
     }
 
-    /**
-     * A store written before folders existed must still decode. The loader falls back to
-     * an empty StoreData on any decode failure, so a field added without a default would
-     * not throw — it would quietly wipe every server the user had.
-     */
     @Test fun decodeStore_fromBeforeFoldersExisted_keepsEverything() {
         val legacy = """{"profiles":[],"subscriptions":[{"id":"s","name":"S","url":"https://s.example"}]}"""
         val decoded = Serialization.json.decodeFromString(StoreData.serializer(), legacy)

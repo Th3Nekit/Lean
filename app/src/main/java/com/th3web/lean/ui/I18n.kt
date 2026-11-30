@@ -4,14 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/**
- * In-app localization. The Russian string in code is the lookup key; [tr] returns
- * the English translation from [EN] when [lang] == "en", else the Russian
- * passthrough. [lang] is snapshot state (set by LeanTheme from the language
- * setting), so flipping it instantly recomposes every tr(...) reader. Works in
- * non-@Composable helpers too. Interpolated text uses %s/%d templates + .format().
- * Missing keys fall back to Russian, so coverage degrades gracefully.
- */
 object I18n {
     var lang by mutableStateOf("ru")
 
@@ -21,6 +13,80 @@ object I18n {
 fun tr(ru: String): String = I18n.tr(ru)
 
 internal val EN: Map<String, String> = mapOf(
+    "  подключение заняло %s с (конфиг %s · туннель %s · помощники %s · ядро %s)" to "  the connect took %s s (config %s · tunnel %s · helpers %s · core %s)",
+    "  остановка заняла %s с (ядро %s · помощники %s · туннель %s)" to "  the stop took %s s (core %s · helpers %s · tunnel %s)",
+    "на связи %s" to "connected for %s",
+    "Как это работает" to "How it works",
+    "Lean не поднимает VPN" to "Lean brings up no VPN",
+    "Ядро слушает два порта на самом телефоне: один для TCP, другой для DNS." to "The core listens on two ports on the phone itself: one for TCP, one for DNS.",
+    "Система заворачивает трафик по приложению" to "The system redirects traffic per app",
+    "Правила iptables от root отправляют на эти порты TCP и запросы DNS выбранных приложений. При отключении правила снимаются." to "iptables rules installed as root send the selected apps' TCP and DNS queries to those ports. The rules are removed when you turn it off.",
+    "Для приложения ничего не меняется" to "Nothing changes for the app",
+    "Куда шло соединение, ядро узнаёт у системы, поэтому адрес и порт остаются прежними." to "The core asks the system where the connection was headed, so the address and port stay the same.",
+    "Признаков VPN не остаётся" to "No trace of a VPN is left",
+    "Нет значка в строке состояния, нет интерфейса tun, сеть не помечена как VPN. Порты Lean закрыты для других приложений, поэтому их не найти и сканированием." to "No status-bar icon, no tun interface, and the network is not flagged as a VPN. Lean's ports are closed to other apps, so a port scan will not find them either.",
+    "Старые соединения сбрасываются" to "Old connections are reset",
+    "Когда VPN включается или выключается, Android сам обрывает соединения приложений, и они переподключаются уже через туннель. Правила iptables так не делают: соединение, открытое до них, остаётся на прямом пути, пока не закроется само. Мессенджеры держат свои соединения часами — поэтому Telegram продолжал идти напрямую, когда остальные приложения уже шли через Lean. Теперь при включении перехвата Lean сбрасывает такие соединения, и приложение переподключается через туннель сразу. Локальную сеть и приложения, выведенные из туннеля, сброс не трогает." to "When a VPN comes up or goes down, Android itself tears down the apps' connections and they reconnect through the tunnel. iptables rules do nothing of the sort: a connection opened before them stays on the direct path until it closes by itself. Messengers hold their connections for hours — which is why Telegram kept going direct while every other app was already going through Lean. Lean now resets such connections when capture starts, so the app reconnects through the tunnel at once. The local network and apps taken out of the tunnel are left alone.",
+    "Что идёт мимо Lean" to "What bypasses Lean",
+    "QUIC у перехваченных приложений закрыт, чтобы браузеры и видео перешли на TCP. Остальной UDP — звонки и игры — идёт напрямую: прозрачно вести UDP без системных прав нельзя. Напрямую идут и выведенные из туннеля приложения, и собственные запросы Lean: подписки и обновления." to "QUIC is blocked for captured apps so browsers and video fall back to TCP. Other UDP — calls and games — goes direct: carrying UDP transparently is impossible without system privileges. Apps taken out of the tunnel and Lean's own requests, for subscriptions and updates, go direct too.",
+    "▶ без VPN: трафик приложений перехватывает iptables (root)" to "▶ no VPN: iptables captures app traffic (root)",
+    "  IPv6 этих приложений закрыт — они перейдут на IPv4" to "  IPv6 is closed for these apps — they will fall back to IPv4",
+    "  ⚠ в списке «Только выбранные» нет установленных приложений" to "  ⚠ none of the apps in «Only selected» are installed",
+    "  ⚠ часть правил не встала (%s) — ядро это не остановит" to "  ⚠ some rules did not apply (%s) — the core keeps running",
+    "Раздельный туннель выключен" to "Split tunneling off",
+    "Только выбранные приложения — через VPN" to "Only selected apps go through the VPN",
+    "Выбранные приложения — мимо VPN" to "Selected apps bypass the VPN",
+    "Без VPN через root" to "No VPN, via root",
+    "Ждём ответа root-менеджера…" to "Waiting for the root manager…",
+    "В режиме «Прокси» не действует — перехватывать нечего" to "Has no effect in Proxy mode — nothing to capture",
+    "Системного VPN нет: трафик приложений перехватывает iptables" to "No system VPN: iptables captures app traffic",
+    "Нужен root: Lean работает без VPN, и приложениям нечего найти" to "Needs root: Lean runs without a VPN, so apps have nothing to find",
+    "Root не выдан: разрешите Lean в Magisk, KernelSU или APatch" to "Root not granted: allow Lean in Magisk, KernelSU or APatch",
+    "Перехват через root вместо VPN плюс локальный прокси для приложений, умеющих его принимать." to "Root capture instead of a VPN, plus a local proxy for apps that accept one.",
+    "Перехват через root: трафик идёт через Lean, но VPN в системе нет." to "Root capture: traffic goes through Lean, but there is no VPN on the device.",
+    "Что идёт в туннель" to "What goes through the tunnel",
+    "Приложения видят VPN" to "Apps can see the VPN",
+    "Банки мимо туннеля и работа без VPN через root" to "Banks around the tunnel, and running without a VPN via root",
+    "Для режима «Только по правилам» нужны свои rule-set: без них в туннель не пойдёт ничего." to "«Only by rules» needs your own rule-sets: without them nothing goes through the tunnel.",
+    "Сервер не выбран" to "No server selected",
+    "Это устройство" to "This device",
+    "Все приложения" to "All apps",
+    "РФ напрямую" to "RU direct",
+    "Без исключений" to "No exceptions",
+    "По правилам" to "By rules",
+    "Только по правилам" to "Only by rules",
+    "Всё, кроме исключений: локальная сеть и то, что вы отправили напрямую" to "Everything except exceptions: the local network and what you sent direct",
+    "Весь трафик через прокси, без исключений" to "All traffic through the proxy, no exceptions",
+    "Наоборот: в туннель только ваши rule-set, остальное напрямую" to "The other way round: only your rule-sets go through the tunnel, the rest goes direct",
+    "Найти настройку" to "Find a setting",
+    "Часто ищут" to "Often searched",
+    "Найдено" to "Found",
+    "Ничего не нашлось. Попробуйте одно слово: «dns», «пинг», «обои»." to "Nothing found. Try one word: «dns», «ping», «wallpaper».",
+    "Пока Lean работает как VPN, Android сам сообщает каждому приложению, что сеть — VPN, и показывает интерфейс туннеля. Спрятать это изнутри VPN нельзя, зато с root можно обойтись без VPN совсем." to "While Lean runs as a VPN, Android itself tells every app the network is a VPN and shows the tunnel interface. That cannot be hidden from inside a VPN, but with root Lean can do without a VPN entirely.",
+    "Без VPN" to "Without a VPN",
+    "Нет значка VPN, интерфейса tun и признака VPN у сети — искать нечего ни одному приложению. Порты Lean закрыты для чужих приложений. Через Lean идут TCP и DNS; QUIC отключён, чтобы браузеры перешли на TCP, остальной UDP (звонки, игры) идёт напрямую. Раздельный туннель работает так же: выведенные приложения идут мимо Lean." to "No VPN icon, no tun interface and no VPN flag on the network — there is nothing for any app to find. Lean's ports are closed to other apps. TCP and DNS go through Lean; QUIC is blocked so browsers switch to TCP, and other UDP (calls, games) goes direct. Split tunneling works the same way: excluded apps bypass Lean.",
+    "Lean перестаёт быть VPN: ядро слушает локальный порт, а iptables заворачивает туда трафик выбранных приложений. Значка VPN, интерфейса tun и признака VPN у сети не будет. Нужен root: Magisk, KernelSU или APatch." to "Lean stops being a VPN: the core listens on a local port and iptables sends the selected apps' traffic there. There will be no VPN icon, no tun interface and no VPN flag on the network. Needs root: Magisk, KernelSU or APatch.",
+    "Без root" to "Without root",
+    "Вывести банки и госуслуги из туннеля" to "Take banks and government apps out of the tunnel",
+    "Таких приложений на устройстве не нашлось" to "No such apps on this device",
+    "Уже выведены — проверить список" to "Already excluded — review the list",
+    "Их трафик пойдёт мимо Lean, прямо через оператора" to "Their traffic will bypass Lean and go straight through your carrier",
+    "Их трафик пойдёт мимо VPN, и VPN они не увидят" to "Their traffic will bypass the VPN, so they won't see it",
+    "Выведено приложений: %d" to "Apps excluded: %d",
+    "Добавить или убрать приложения вручную" to "Add or remove apps by hand",
+    "Скрыть сам VPN" to "Hide the VPN itself",
+    "Системный модуль" to "System module",
+    "Модуль скрытия найден — настройте список приложений в нём" to "Hiding module found — set up the app list in it",
+    "Если нужен именно VPN: модуль Magisk/KernelSU прячет его от выбранных приложений" to "If you need the VPN itself: a Magisk/KernelSU module hides it from selected apps",
+    "Нужен root: модуль Magisk/KernelSU прячет VPN от выбранных приложений" to "Needs root: a Magisk/KernelSU module hides the VPN from selected apps",
+    "Модуль подменяет ответы системы о сети для выбранных приложений. Он нужен, если оставаться VPN важно — например, ради UDP-звонков через туннель. Lean с ним не связан и ничего ему не передаёт." to "The module rewrites what the system tells selected apps about the network. It is for when staying a VPN matters — for example, for UDP calls through the tunnel. Lean is not affiliated with it and shares nothing with it.",
+    "Описание подписки" to "Subscription description",
+    "Текст провайдера в карточке: поддержка, инструкции, счётчики" to "The provider's text in the card: support, instructions, counters",
+    "HTTP-проверка недоступна для %d серверов. Работа этих узлов не подтверждена." to "HTTP checking is unavailable for %d servers. These nodes have not been verified.",
+    "↻ повтор подключения после неудачной проверки" to "↻ retrying the connection after a failed check",
+    "✖ попытки восстановления закончились — выберите сервер вручную" to "✖ recovery attempts exhausted — select a server manually",
+    "Сервер подписки «%s» отклонил запрос" to "Subscription server «%s» rejected the request",
+    "Некоторые панели требуют идентификатор устройства. Отправка HWID передаст серверу подписки идентификатор этого устройства, модель телефона и версию Android. Если лимит устройств исчерпан или приложение не разрешено провайдером, обратитесь к нему." to "Some panels require a device identifier. Sending HWID shares this device’s identifier, phone model and Android version with the subscription server. If the device limit is reached or your provider does not allow this app, contact the provider.",
     "Отправить" to "Send",
     "Отправка…" to "Sending…",
     "Диагностика отправлена" to "Diagnostics sent",
@@ -189,7 +255,6 @@ internal val EN: Map<String, String> = mapOf(
     "Чёрная" to "Black",
     "Светлая" to "Light",
     "Системная" to "System",
-    // App-launcher icon picker
     "Иконка приложения" to "App icon",
     "Стандарт" to "Default",
     "Иней" to "Frost",
@@ -348,14 +413,12 @@ internal val EN: Map<String, String> = mapOf(
     "По умолчанию" to "Default",
     "По пингу" to "By ping",
     "По имени" to "By name",
-    // Connection check (Home)
     "Проверить соединение" to "Check connection",
     "Проверка…" to "Checking…",
     "Нагрузка >16 КБ…" to "Load >16 KB…",
     "%d мс · держит %d КБ/с" to "%d ms · holds %d KB/s",
     "рвётся после %d КБ" to "drops after %d KB",
     "Нет интернета" to "No internet",
-    // App updates (AboutHub)
     "Обновления" to "Updates",
     "Проверить обновления" to "Check for updates",
     "У вас последняя версия" to "You have the latest version",
@@ -367,13 +430,11 @@ internal val EN: Map<String, String> = mapOf(
     "Установлена %s. Скачать новую версию?" to "Installed %s. Download the new version?",
     "Скачать" to "Download",
     "Позже" to "Later",
-    // Auto-ping toggles (PingScreen)
     "Автопинг" to "Auto-ping",
     "Пинг при запуске" to "Ping on launch",
     "Проверять все серверы при старте приложения" to "Ping all servers when the app starts",
     "Пинг после обновления" to "Ping after refresh",
     "Проверять серверы после обновления подписки" to "Ping servers after a subscription refresh",
-    // Background subscription refresh (ProviderHub)
     "Фоновое обновление" to "Background refresh",
     "Обновлять подписки по расписанию" to "Refresh subscriptions on a schedule",
     "30 мин" to "30 min",
@@ -383,7 +444,6 @@ internal val EN: Map<String, String> = mapOf(
     "12 ч" to "12 h",
     "24 ч" to "24 h",
     "%d мин" to "%d min",
-    // Backup / restore (BackupScreen + AboutHub)
     "Экспорт и импорт данных" to "Export & import data",
     "Экспорт сохранит подписки, серверы и настройки в зашифрованный файл. Импорт восстановит их на этом или другом устройстве." to
         "Export saves subscriptions, servers and settings to an encrypted file. Import restores them on this or another device.",
@@ -412,7 +472,6 @@ internal val EN: Map<String, String> = mapOf(
     "Добавлено серверов: %d, подписок: %d" to "Servers added: %d, subscriptions: %d",
     "Данные заменены" to "Data replaced",
     "Сейчас: %d серверов · %d подписок" to "Currently: %d servers · %d subscriptions",
-    // Subscription ⋮ / server context menus (ServersScreen)
     "Изменить" to "Edit",
     "Изменить подписку" to "Edit subscription",
     "Скопировать ссылку" to "Copy link",
@@ -458,14 +517,12 @@ internal val EN: Map<String, String> = mapOf(
     "Не удалось обновить подписку" to "Couldn't refresh the subscription",
     "Не распознано ни одной ссылки." to "No links recognized.",
     "Серверов нет — обновите подписку" to "No servers — refresh the subscription",
-    // WireGuard / AmneziaWG .conf file import (ServersScreen)
     "Импорт из файла (.conf, .json, .yaml)" to "Import from file (.conf, .json, .yaml)",
     "Импортирован сервер WireGuard" to "WireGuard server imported",
     "Импортирован сервер AmneziaWG" to "AmneziaWG server imported",
     "Импортирован 1 сервер" to "1 server imported",
     "Импортировано серверов" to "Servers imported",
     "Не удалось разобрать файл" to "Couldn't parse the file",
-    // AmneziaWG obfuscation editor (ServerRow context menu + dialog)
     "Настроить AmneziaWG" to "Configure AmneziaWG",
     "AmneziaWG: обфускация" to "AmneziaWG: obfuscation",
     "Режим AmneziaWG" to "AmneziaWG mode",
@@ -474,39 +531,30 @@ internal val EN: Map<String, String> = mapOf(
         "from DPI; S1–S4, H1–H4 and I1–I5 must match the server configuration.",
     "Пресет: обход DPI (junk)" to "Preset: DPI bypass (junk)",
     "Применить" to "Apply",
-    // Exclude-from-speed-test (ServerRow context menu)
     "Исключить из теста скорости" to "Exclude from speed test",
     "Вернуть в тест скорости" to "Return to speed test",
-    // Home quick-pick expand/collapse
     "Показать все (%d)" to "Show all (%d)",
     "Свернуть" to "Collapse",
-    // QS tile + foreground notification
     "Отключить" to "Disconnect",
     "Пауза" to "Pause",
     "Нет серверов" to "No servers",
     "Ошибка" to "Error",
     "Отключено" to "Disconnected",
-    // About, owner contact (Telegram)
     "Связь" to "Contact",
     "Вопросы и обратная связь по приложению — в Telegram." to "Questions and feedback about the app — on Telegram.",
     "Разработчик" to "Developer",
     "Канал проектов" to "Projects channel",
-    // Deep-link subscription import
     "Подписка добавлена: %d серверов" to "Subscription added: %d servers",
     "Не удалось импортировать подписку" to "Failed to import subscription",
-    // WireGuard MTU (connection settings)
     "Меньше — надёжнее на мобильных (меньше фрагментации)" to "Lower = more reliable on mobile (less fragmentation)",
     "MTU WireGuard-туннеля. 1280 не фрагментируется ни в одной сети (надёжно на мобильных); выше — быстрее на стабильной. Применяется при следующем подключении." to "WireGuard tunnel MTU. 1280 never fragments on any network (reliable on mobile); higher = faster on a stable one. Applied on the next connection.",
-    // Auto-pick prediction + User-Agent picker
     "≈ %s" to "≈ %s",
     "Скопировать значение" to "Copy value",
     "своё" to "custom",
     "Панели отдают разный список серверов в зависимости от User-Agent клиента. Если часть серверов не появилась (например Hysteria2), смените UA — например на v2rayNG. По умолчанию «Lean» — для панелей, которые его распознают." to "Panels return different server lists depending on the client User-Agent. If some servers are missing (for example Hysteria2), switch the UA — for example to v2rayNG. The default \"Lean\" is for panels that recognise it.",
-    // Pre-existing gaps, surfaced by «Оформление» reusing these two labels
     "выкл" to "off",
     "%d шт." to "%d of them",
     "Скопировано" to "Copied",
-    // ── «Оформление»: the tab root ───────────────────────────────────────────
     "Готовые образы" to "Built-in looks",
     "Сейчас: %s. Тап — применить. Долгий тап по своему образу — переименовать или удалить." to
         "Now: %s. Tap to apply. Long-press one of your own looks to rename or delete it.",
@@ -529,7 +577,6 @@ internal val EN: Map<String, String> = mapOf(
     "Вернуть образ «Сталь·Ночь»" to "Go back to the \"Steel·Night\" look",
     "Все шестьдесят настроек оформления вернутся к образу «Сталь·Ночь». Серверы, подписки и соединение не затрагиваются." to
         "All sixty appearance settings go back to the \"Steel·Night\" look. Servers, subscriptions and connection are untouched.",
-    // Built-in look names (AppearancePresets)
     "Сталь·Ночь" to "Steel·Night",
     "Полночь" to "Midnight",
     "Бумага" to "Paper",
@@ -537,7 +584,6 @@ internal val EN: Map<String, String> = mapOf(
     "Мягкий" to "Soft",
     "Контраст" to "Contrast",
     "Тепло" to "Warm",
-    // Theme root
     "Глубина чёрного" to "Black depth",
     "Абсолютная" to "Absolute",
     "Мягкая" to "Soft",
@@ -553,7 +599,6 @@ internal val EN: Map<String, String> = mapOf(
     "Начало ночи" to "Night starts",
     "Конец ночи" to "Night ends",
     "Тема ночью" to "Theme at night",
-    // ── «Оформление» → Цвет ──────────────────────────────────────────────────
     "Цвет" to "Colour",
     "Источник, приглушённость, оттенок поверхностей" to "Source, muting, surface tint",
     "Источник цвета" to "Colour source",
@@ -582,7 +627,6 @@ internal val EN: Map<String, String> = mapOf(
     "Надпись Lean красится градиентом из акцента" to "The Lean wordmark is painted with an accent gradient",
     "Так выглядит логотип с текущими настройками" to "This is the wordmark with your current settings",
     "Десять смысловых слотов вместо всех токенов" to "Ten meaningful slots instead of every token",
-    // ── «Оформление» → Шрифты ────────────────────────────────────────────────
     "Шрифты" to "Fonts",
     "Гарнитуры, размер, жирность" to "Typefaces, size, weight",
     "Шрифт заголовков" to "Headings font",
@@ -604,7 +648,6 @@ internal val EN: Map<String, String> = mapOf(
     "Цифры одной ширины — пинг и трафик не дёргаются" to "Equal-width digits — ping and traffic stop jittering",
     "Подписи разделов заглавными" to "Section labels in capitals",
     "КАК ЭТА или как эта" to "LIKE THIS or like this",
-    // ── «Оформление» → Форма и плотность ─────────────────────────────────────
     "Форма и плотность" to "Shape & density",
     "Скругление, отступы, контуры, тени" to "Corners, spacing, outlines, shadows",
     "Скругление" to "Corners",
@@ -630,7 +673,6 @@ internal val EN: Map<String, String> = mapOf(
     "Отступ разделителей" to "Divider indent",
     "От текста" to "From the text",
     "Во всю ширину" to "Full width",
-    // ── «Оформление» → Главный экран ─────────────────────────────────────────
     "Главный экран" to "Home screen",
     "Кнопка подключения, трафик, блоки" to "Connect button, traffic, blocks",
     "Кнопка подключения" to "Connect button",
@@ -661,7 +703,6 @@ internal val EN: Map<String, String> = mapOf(
     "Что показывать под кнопкой подключения" to "What to show under the connect button",
     "Проверка соединения" to "Connection check",
     "Баннер Telegram" to "Telegram banner",
-    // ── «Оформление» → Список серверов ───────────────────────────────────────
     "Список серверов" to "Server list",
     "Пинг, теги, выделение" to "Ping, tags, selection",
     "Цвет пинга" to "Ping colour",
@@ -690,7 +731,6 @@ internal val EN: Map<String, String> = mapOf(
     "И то и то" to "Both",
     "Сила выделения" to "Cue strength",
     "Насколько заметно акцент заливает выбранную строку." to "How strongly the accent washes the selected row.",
-    // ── «Оформление» → Движение ──────────────────────────────────────────────
     "Движение" to "Motion",
     "Анимации, переходы, вибро-отклик" to "Animations, transitions, haptics",
     "Анимации" to "Animations",
@@ -712,7 +752,6 @@ internal val EN: Map<String, String> = mapOf(
         "Turn this off and the app animates even in battery-saver mode",
     "Переливание баннера" to "Banner sheen",
     "Бегущий блик на баннере Telegram" to "The travelling highlight on the Telegram banner",
-    // ── «Оформление» → Фон и система ─────────────────────────────────────────
     "Фон и система" to "Background & system",
     "Фон, системные панели, иконка, язык" to "Background, system bars, icon, language",
     "Фон приложения" to "App background",
@@ -731,7 +770,6 @@ internal val EN: Map<String, String> = mapOf(
         "The launch window takes your theme's colour instead of one fixed one",
     "Скорость в шторке" to "Speed in the notification",
     "Показывать ↓/↑ в постоянном уведомлении" to "Show ↓/↑ in the ongoing notification",
-    // ── «Оформление» → Экспериментально + роли ───────────────────────────────
     "Экспериментально" to "Experimental",
     "Цвета по ролям, уровень логов, сброс" to "Colours by role, log level, reset",
     "Эти настройки могут сделать интерфейс нечитаемым или залить журнал. Сброс внизу возвращает всё на место." to
@@ -759,11 +797,6 @@ internal val EN: Map<String, String> = mapOf(
     "Сбросить все роли" to "Reset every role",
     "Вернуть все десять цветов к теме" to "Hand all ten colours back to the theme",
 
-    // --- Экран логов и строки, которые пишет в него само приложение -------------
-    // Лог был единственным местом, целиком остававшимся на русском при английском
-    // языке: заголовок брался из строкового ресурса Android (тот следует за языком
-    // СИСТЕМЫ, а не приложения), а сами строки уходили в appendLog литералами.
-    // Строки ядра ниже не переводятся и не могут, их печатает sing-box, по-английски.
     "Логи" to "Logs",
     "… Запуск подключения" to "… Starting the connection",
     "■ Остановка подключения" to "■ Stopping the connection",
@@ -789,11 +822,11 @@ internal val EN: Map<String, String> = mapOf(
     "[%s] …дальнейший вывод скрыт (слишком многословный)" to
         "[%s] …further output hidden (too verbose)",
     "✓ %s: локальный socks отвечает" to "✓ %s: the local socks responds",
+    "▶ %s: один процесс на %d серверов" to "▶ %s: one process for %d servers",
     "✖ %s: локальный socks НЕ отвечает на 127.0.0.1:%d" to
         "✖ %s: the local socks does NOT respond on 127.0.0.1:%d",
     "per-app: пропущен пакет %s" to "per-app: skipped package %s",
 
-    // --- Предупреждение о работе в фоне (главный экран + Соединение) ------------
     "Система может усыпить Lean" to "The system may put Lean to sleep",
     "Тогда туннель оборвётся в фоне. Отключите оптимизацию батареи для Lean." to
         "The tunnel will then drop in the background. Turn off battery optimisation for Lean.",
@@ -802,7 +835,6 @@ internal val EN: Map<String, String> = mapOf(
     "Как не дать системе убить Lean" to "Keeping the system from killing Lean",
     "Инструкция для вашей марки телефона" to "A guide for your phone's brand",
 
-    // --- Режим работы: TUN / Прокси / TUN + Прокси -----------------------------
     "Режим работы" to "Service mode",
     "Прокси" to "Proxy",
     "Системный туннель: через VPN идёт весь трафик устройства." to
@@ -819,7 +851,6 @@ internal val EN: Map<String, String> = mapOf(
     "Прокси открыт всем в этой сети Wi-Fi" to "The proxy is open to everyone on this Wi-Fi",
     "Только с этого устройства (127.0.0.1)" to "This device only (127.0.0.1)",
 
-    // --- Конструктор olcRTC ----------------------------------------------------
     "Создать сервер olcRTC" to "Create an olcRTC server",
     "Новый сервер olcRTC" to "New olcRTC server",
     "Одной строкой" to "As one line",
@@ -845,7 +876,6 @@ internal val EN: Map<String, String> = mapOf(
     "Необязательно" to "Optional",
     "Сохранить сервер" to "Save server",
 
-    // ---- «Что работает сейчас» + «Почему не работает» ----
     "Что работает" to "What works",
     "Что работает сейчас" to "What works right now",
     "Проверяю сервисы…" to "Checking services…",
@@ -886,7 +916,6 @@ internal val EN: Map<String, String> = mapOf(
     "Подмена DNS" to "DNS forgery",
     "Обрыв на объёме (ТСПУ)" to "Teardown under load (TSPU)",
 
-    // ---- «Скорость» (SpeedTest) ----
     "Скорость" to "Speed",
     "Гбит/с" to "Gbit/s",
     "ближайший по отклику" to "lowest latency",
@@ -912,6 +941,36 @@ internal val EN: Map<String, String> = mapOf(
     "Туннель выключен, так что мерить можно только саму сеть телефона. Включи VPN, и появится выбор: через туннель, в обход или оба замера для сравнения." to
         "No tunnel is up, so the only thing to measure is the phone's own network. Turn the VPN on and the choice appears: through the tunnel, around it, or both for the comparison.",
     "Мбит/с" to "Mbit/s",
+    "Уличный режим" to "Street mode",
+    "Настройки для плохой сети" to "Settings for a bad network",
+    "Семь переключателей разом: быстрые пробы, самовосстановление, туннель не спит" to
+        "Seven switches at once: quick probes, self-recovery, a tunnel that does not sleep",
+    "Выставит разом: пинг TCP с таймаутом 1,5 с, автопереключение при обрыве, восстановление соединения само, сброс соединений при смене сети, туннель не усыпляется, сон в глубоком сне выключен. Прежние значения этих семи сохранятся — вернуть можно одной кнопкой." to
+        "Sets all at once: TCP ping with a 1.5 s timeout, failover on a drop, self-recovery, connections reset on a network change, no sleeping the tunnel, deep-sleep pause off. The previous values of those seven are kept — one button puts them back.",
+    "Вернуть семь настроек к тем значениям, что были до включения режима. Снимок сделан в момент включения, и возвращаются только эти семь — всё остальное, что ты менял с тех пор, останется как есть." to
+        "Put those seven settings back to what they were before the mode was turned on. The snapshot was taken at that moment, and only those seven are restored — anything else you changed since stays as it is.",
+    "Вернуть как было" to "Put it back",
+    "включено" to "on",
+    "применить" to "apply",
+    "Сервер под сеть" to "Server per network",
+    "Выбирать сервер по сети" to "Pick the server by network",
+    "На Wi-Fi один сервер, на мобильной другой — меняется сам" to
+        "One server on Wi-Fi, another on mobile data — switched for you",
+    "На Wi-Fi" to "On Wi-Fi",
+    "На мобильной" to "On mobile data",
+    "Сервер меняется, когда меняется сеть, и когда подключение запускается самой кнопкой. Выбор сервера в списке остаётся за тобой — правило в него не вмешивается. По проводу действует правило Wi-Fi. Различать «дом» и «кафе» по имени сети нельзя без доступа к геопозиции, поэтому правила по типу сети, а не по названию." to
+        "The server changes when the network changes, and when the connect button itself starts the tunnel. Picking a server from the list stays yours — the rule never overrides it. A wired link follows the Wi-Fi rule. Telling “home” from “a cafe” by network name is impossible without location access, so the rules go by kind of network, not by name.",
+    "Не менять" to "Leave as is",
+    "Выключать здесь" to "Turn off here",
+    "не менять" to "leave as is",
+    "выключать" to "turn off",
+    "сервер удалён" to "server deleted",
+    "↻ сеть: %s — переключаю сервер по правилу" to "↻ network: %s — switching server by rule",
+    "↻ сеть: %s — туннель здесь выключен по правилу" to "↻ network: %s — tunnel is off here by rule",
+    "Под нагрузкой" to "Under load",
+    "Грузит сервер и смотрит, проседает ли он: показывает скорость и насколько позднее он отвечает, когда занят. До 16 МБ на сервер, по одному за раз и только по нажатию — автоматические прогоны остаются на «URL Test»" to
+        "Loads the server up and looks for sag: reports the speed and how much later it answers while busy. Up to 16 MB per server, one at a time, and only when you ask — automatic sweeps stay on URL Test",
+    "молчит" to "silent",
     "Запустить тест" to "Run test",
     "Остановить" to "Stop",
     "Готов к замеру" to "Ready to measure",
@@ -949,7 +1008,6 @@ internal val EN: Map<String, String> = mapOf(
     "нет данных" to "no data",
     "Россия" to "Russia",
 
-    // ---- Устойчивость туннеля: wake lock, автовосстановление, журнал обрывов ----
     "Не давать системе усыплять туннель" to "Keep the system from sleeping the tunnel",
     "Надёжнее в фоне, но расход батареи выше" to "More reliable in the background, uses more battery",
     "Восстанавливать соединение само" to "Recover the connection by itself",
@@ -989,4 +1047,33 @@ internal val EN: Map<String, String> = mapOf(
     "неизвестно сколько" to "an unknown time",
     "меньше минуты" to "less than a minute",
     "%d ч %d мин" to "%d h %d min",
+    "Без названия" to "Untitled",
+    "Обновление…" to "Refreshing…",
+    "Повторить загрузку" to "Try again",
+    "Включить HWID и повторить" to "Turn HWID on and retry",
+    "Не сейчас" to "Not now",
+    "Повторить" to "Retry",
+    "Включить HWID" to "Turn HWID on",
+    "Подписку загрузить не удалось. Проверьте доступ и повторите." to
+        "Couldn't load the subscription. Check your access and try again.",
+    "Панель требует HWID — без него подписка не загрузится." to
+        "The panel requires HWID — the subscription won't load without it.",
+    "Панель отклонила устройство: похоже, исчерпан лимит устройств." to
+        "The panel turned this device away: the device limit looks used up.",
+    "HWID уже отправляется, а панель всё равно отказала. Обычно это значит, что исчерпан лимит устройств: отвяжите старое устройство у провайдера или напишите в поддержку." to
+        "HWID is already being sent and the panel still refused. That usually means the device limit is used up: unlink an old device with your provider or contact support.",
+    "Пинг будет доступен, когда VPN подключится" to "Ping will be available once the VPN is connected",
+    "Пинг напрямую недоступен: другой VPN не пускает трафик в обход себя" to
+        "Direct ping is unavailable: another VPN doesn't let traffic bypass it",
+    "Проверить передачу" to "Check data transfer",
+    "Остановить проверку передачи" to "Stop the transfer check",
+    "Передают данные" to "Pass data",
+    "Передают данные: %d из %d" to "Passing data: %d of %d",
+    "проверка…" to "checking…",
+    "передаёт" to "passes data",
+    "обрыв" to "cut off",
+    "не передаёт" to "no data",
+    "не проверить" to "can't check",
+    "⚠ восстановить пока не удалось — туннель оставлен, проверки продолжаются" to
+        "⚠ recovery hasn't worked yet — the tunnel stays up and the checks continue",
 )

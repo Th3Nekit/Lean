@@ -6,26 +6,9 @@ internal object CrashRedactor {
     const val MAX_LOG_LINES = 50
     const val MAX_LOG_LINE_CHARS = 512
 
-    /**
-     * The whole log budget, split evenly across the lines kept. It has to stay under what
-     * the receiving end will take, a 32 KB body, of which a stack trace may claim 12 KB
-     * and the message 1 KB, while still leaving a line long enough to hold a core log
-     * line, which around 160 characters is not.
-     */
     const val MAX_LOG_TOTAL_CHARS = 14_000
 
-    /**
-     * Kept from the end of a log line that has to be cut.
-     *
-     * A core line reads `connection: open connection to <host>:443 using outbound/…: <why
-     * it failed>`, and every part that identifies the fault is in that last clause,
-     * "operation was canceled", "no recent network activity", "connection refused". Head
-     * truncation threw away the answer and kept the boilerplate: a whole set of field
-     * reports arrived saying only that some connection to some host had, at some length,
-     * done something beginning with "ope".
-     */
     private const val LOG_TAIL_CHARS = 80
-    /** App lines kept before a native fault, for context on what was running. */
     const val FAULT_CONTEXT_LINES = 8
     const val REDACTED = "[REDACTED]"
     const val TRUNCATED = "…[TRUNCATED]"
@@ -87,35 +70,13 @@ internal object CrashRedactor {
         return redact(oneLine, MAX_LOG_LINE_CHARS, keepTail = true)
     }
 
-    /**
-     * A native Go crash dump starts with the one line that names the fault
-     * ("fatal error: …", "panic: …", "signal SIGSEGV …") followed by the goroutine that
-     * died; everything after that is hundreds of lines of idle goroutines parked in
-     * `gopark`. Plain `takeLast` therefore keeps the useless end of the only
-     * crash class Kotlin cannot catch: fifty lines of signal-handler bookkeeping with the
-     * cause cut off the top.
-     */
     private val goFatalMarker = Regex(
         """^\s*(fatal error:|panic:|\[signal |runtime: |unexpected signal)""",
         RegexOption.IGNORE_CASE,
     )
 
-    /**
-     * `ERROR[0044] [174647803 32.52s] `, level, seconds since start, connection id and
-     * age. Everything before the message, and everything that makes two reports of the
-     * same event look like two different lines.
-     */
     private val coreLinePrefix = Regex("""^[A-Za-z]+\[\d+]\s+\[\d+\s+[\d.]+m?s]\s*""")
 
-    /**
-     * Collapses a run of lines that say the same thing into one, tagged with how many
-     * times it was said.
-     *
-     * A core stuck in a retry loop writes the identical error every few milliseconds, a
-     * real report came in where nine of the fifty lines kept were one malformed DNS packet
-     * being re-parsed, evicting the connection errors that explained the outage. The count
-     * is the diagnosis there ("×9, 50 ms apart" is the bug); the nine copies are not.
-     */
     private fun collapseRepeats(values: List<String>): List<String> {
         val out = ArrayList<String>(values.size)
         var index = 0
@@ -135,9 +96,6 @@ internal object CrashRedactor {
         val values = collapseRepeats(rawValues)
         val fault = values.indexOfFirst { goFatalMarker.containsMatchIn(it) }
         val selected = if (fault >= 0) {
-            // Keep a little of what the app was doing before the fault (which connection,
-            // which engine), and then the fault itself with as much of the crashing
-            // goroutine as the budget allows.
             values.drop((fault - FAULT_CONTEXT_LINES).coerceAtLeast(0)).take(MAX_LOG_LINES)
         } else {
             values.takeLast(MAX_LOG_LINES)
@@ -182,15 +140,6 @@ internal object CrashRedactor {
         return bound(safe, maxChars, inputWasTruncated || safe.length > maxChars, keepTail)
     }
 
-    /**
-     * [keepTail] cuts the middle instead of the end, keeping [LOG_TAIL_CHARS] of the
-     * closing text. Only log lines ask for it: a message or a stack trace is read from the
-     * top, while a core line's whole meaning is its final clause.
-     *
-     * Safe with respect to redaction, because what is cut here has already
-     * been scanned and rewritten, the tail that survives is redacted text, never raw
-     * input that the scan never reached.
-     */
     private fun bound(
         value: String,
         maxChars: Int,

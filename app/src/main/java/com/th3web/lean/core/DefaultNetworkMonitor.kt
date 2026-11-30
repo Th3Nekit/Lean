@@ -71,16 +71,6 @@ class DefaultNetworkMonitor(context: Context) : AutoCloseable {
         }
         try {
             register(networkCallback)
-            // Bootstrap synchronously. The registered callback only fires a few ms later,
-            // but the very first dial (and AmneziaWG's endpoint resolution) happens
-            // inside the bring-up that follows this call, with no known physical network
-            // it has nothing to bind or protect against, so connects stall waiting for a
-            // network the monitor already could have reported.
-            //
-            // `manager.activeNetwork` alone is not enough: once our own VpnService is up
-            // it is the active network, and it is correctly rejected here as non-physical,
-            // leaving us with nothing. So fall back to scanning every network for the
-            // first usable internet + NOT_VPN one, exactly as the pre-migration monitor did.
             val initial = manager.activeNetwork?.takeIf(::isUsablePhysicalNetwork)
                 ?: runCatching {
                     @Suppress("DEPRECATION")
@@ -134,10 +124,6 @@ class DefaultNetworkMonitor(context: Context) : AutoCloseable {
     ) {
         if (!isUsablePhysicalNetwork(network)) return
         val interfaceName = properties?.interfaceName?.takeIf(String::isNotBlank) ?: return
-        // The addresses are the point of listening to link properties at all: this callback
-        // fires on every address change, and an address the core's sockets were bound to
-        // going away is indistinguishable (from anywhere else in the app) from a network
-        // that is simply quiet.
         val addresses = properties?.linkAddresses.orEmpty()
             .mapNotNull { it?.address?.hostAddress?.takeIf(String::isNotBlank) }
             .toSet()

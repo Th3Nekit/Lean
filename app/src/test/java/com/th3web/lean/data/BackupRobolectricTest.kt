@@ -16,30 +16,15 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Backup uses android.util.Base64 + javax.crypto, so these need Robolectric
- * (the bare android.jar Base64 is a throwing stub). SDK 34 is pinned per the
- * project convention (see ShareLinksRobolectricTest). Robolectric runs the real
- * JCE, so AES/GCM + PBKDF2 behave exactly as on-device.
- *
- * Coverage:
- *  - new 600k scheme round-trips (export -> import),
- *  - a hand-built OLD-format wrapper (leanBackup=1, NO iterations field,
- *    ciphertext derived at 100k) still imports -> backward-compat proof,
- *  - a payload whose schema version is NEWER than this app understands is
- *    rejected with Backup.TooNew -> forward-compat guard,
- *  - a wrong password still maps to WrongPassword.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BackupRobolectricTest {
-
     private val password = "correct horse battery staple"
     private val sampleStore = StoreData()
     private val sampleSettings = Settings()
 
     @Test
-    fun `new scheme round-trips export then import`() {
+    fun newSchemeRoundtripsExportThenImport() {
         val wrapperJson = Backup.export(sampleStore, sampleSettings, password)
         val payload = Backup.import(wrapperJson, password)
         assertEquals(1, payload.version)
@@ -49,9 +34,7 @@ class BackupRobolectricTest {
     }
 
     @Test
-    fun `old 100k format with no iterations field still imports`() {
-        // Build a wrapper exactly as the pre-change app would: magic=1, no
-        // iterations key in the JSON, key derived with 100_000 iterations.
+    fun old100kFormatWithNoIterationsFieldStillImports() {
         val payloadJson = Serialization.json.encodeToString(
             BackupPayload(version = 1, platform = "android", store = sampleStore, settings = sampleSettings),
         ).toByteArray(Charsets.UTF_8)
@@ -59,7 +42,6 @@ class BackupRobolectricTest {
         val salt = ByteArray(16).also(rnd::nextBytes)
         val iv = ByteArray(12).also(rnd::nextBytes)
         val ct = legacyEncrypt(payloadJson, password, salt, iv, iterations = 100_000)
-        // Note: "iterations" key is intentionally ABSENT, like a real legacy file.
         val legacyWrapperJson = """{"leanBackup":1,"mode":"password","salt":"${b64(salt)}","iv":"${b64(iv)}","data":"${b64(ct)}"}"""
 
         val payload = Backup.import(legacyWrapperJson, password)
@@ -69,8 +51,7 @@ class BackupRobolectricTest {
     }
 
     @Test
-    fun `payload version newer than supported is rejected`() {
-        // Valid V2 crypto wrapper, but the decrypted payload claims version 99.
+    fun payloadVersionNewerThanSupportedIsRejected() {
         val futurePayloadJson = Serialization.json.encodeToString(
             BackupPayload(version = 99, platform = "android", store = sampleStore),
         ).toByteArray(Charsets.UTF_8)
@@ -84,13 +65,13 @@ class BackupRobolectricTest {
     }
 
     @Test
-    fun `wrong password maps to WrongPassword`() {
+    fun wrongPasswordMapsToWrongPassword() {
         val wrapperJson = Backup.export(sampleStore, sampleSettings, password)
         assertThrows(Backup.WrongPassword::class.java) { Backup.import(wrapperJson, "nope") }
     }
 
     @Test
-    fun `legacy settings JSON without new defaults remains importable`() {
+    fun legacySettingsJSONWithoutNewDefaultsRemainsImportable() {
         val settings = Serialization.json.decodeFromString<Settings>(
             """{"remoteDns":"https://custom.example/dns-query"}""",
         )
@@ -100,7 +81,7 @@ class BackupRobolectricTest {
     }
 
     @Test
-    fun `import remembers exactly which legacy settings fields were present`() {
+    fun importRemembersExactlyWhichLegacySettingsFieldsWerePresent() {
         val payloadJson = """
             {
               "version": 1,
@@ -125,8 +106,6 @@ class BackupRobolectricTest {
             payload.settings?.pingUrl,
         )
     }
-
-    // --- local helpers (mirror Backup's crypto so fixtures are self-contained) ---
 
     private fun legacyEncrypt(pt: ByteArray, pw: String, salt: ByteArray, iv: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(pw.toCharArray(), salt, iterations, 256)

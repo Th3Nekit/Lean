@@ -14,7 +14,7 @@ import com.th3web.lean.data.model.Profile
 
 class NekoEngineTest {
     @Test
-    fun `standard startup follows native order and closes in native before tun order`() = runBlocking {
+    fun standardStartupFollowsNativeOrderAndClosesInNativeBeforeTunOrder() = runBlocking {
         val events = mutableListOf<String>()
         val box = FakeBox(events)
         val engine = NekoEngine(
@@ -38,7 +38,7 @@ class NekoEngineTest {
     }
 
     @Test
-    fun `session awaits observer shutdown before closing native box`() = runBlocking {
+    fun sessionAwaitsObserverShutdownBeforeClosingNativeBox() = runBlocking {
         val events = mutableListOf<String>()
         val observerClosing = CompletableDeferred<Unit>()
         val allowObserverClose = CompletableDeferred<Unit>()
@@ -71,7 +71,7 @@ class NekoEngineTest {
     }
 
     @Test
-    fun `failure rolls back partial native instance and tunnel`() = runBlocking {
+    fun failureRollsBackPartialNativeInstanceAndTunnel() = runBlocking {
         val events = mutableListOf<String>()
         val box = FakeBox(events, failAt = "box.start")
         val engine = NekoEngine(
@@ -97,16 +97,12 @@ class NekoEngineTest {
     }
 
     @Test
-    fun `stale generation closes immediately after native boundary`() = runBlocking {
+    fun staleGenerationClosesImmediatelyAfterNativeBoundary() = runBlocking {
         val events = mutableListOf<String>()
         var checks = 0
         val engine = NekoEngine(
             configProvider = { EngineConfig("p1", listOf(standardProfile()), "{}") },
             core = FakeCore(FakeBox(events), events),
-            // The COUNT is what places the staleness, so it tracks the number of
-            // generation checks on the way in — one more since the wait for the native
-            // layer to go quiet gained its own check. The scenario is unchanged: stale
-            // immediately after the box exists, so the box must be closed.
             generationIsCurrent = { ++checks < 5 },
             tunnel = FakeTunnel(events),
         )
@@ -116,7 +112,7 @@ class NekoEngineTest {
     }
 
     @Test
-    fun `awg is blocked before config generation or native creation`() = runBlocking {
+    fun awgIsBlockedBeforeConfigGenerationOrNativeCreation() = runBlocking {
         var configCalled = false
         var coreCalled = false
         val awg = standardProfile().copy(
@@ -146,6 +142,84 @@ class NekoEngineTest {
         assertTrue(!coreCalled)
     }
 
+    @Test
+    fun failedRulesetDownloadRetriesTheStartOnceWithoutRemoteRulesets() = runBlocking {
+        val events = mutableListOf<String>()
+        val configs = mutableListOf<String>()
+        var starts = 0
+        val box = object : NekoBox {
+            override fun setAsMain() = Unit
+            override fun setV2rayStats(tags: String) = Unit
+            override fun start() {
+                starts++
+                if (starts == 1) error(
+                    "initialize rule-set[0]: initial rule-set: geoip-ru: Get \"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs\": read: connection reset by peer",
+                )
+            }
+            override fun close() { events += "box.close" }
+            override fun queryStats(tag: String, direction: String): Long = 0
+            override fun selectOutbound(tag: String): Boolean = true
+        }
+        val engine = NekoEngine(
+            configProvider = { EngineConfig("p1", listOf(standardProfile()), RULE_SET_CONFIG) },
+            core = object : NekoCore {
+                override fun newInstance(config: String): NekoBox {
+                    configs += config
+                    return box
+                }
+            },
+            generationIsCurrent = { true },
+            tunnel = FakeTunnel(events),
+        )
+
+        engine.start(command(11))
+
+        assertEquals(2, starts)
+        assertEquals(RULE_SET_CONFIG, configs[0])
+        assertTrue(!configs[1].contains("geoip-ru"))
+        assertTrue(!configs[1].contains("raw.githubusercontent.com"))
+        assertTrue(configs[1].contains("\".ru\""))
+        assertEquals(listOf("tun.begin:11", "box.close", "tun.close:11", "tun.begin:11"), events)
+    }
+
+    @Test
+    fun otherStartFailuresAreNotRetriedWithoutRulesets() = runBlocking {
+        val events = mutableListOf<String>()
+        val box = FakeBox(events, failAt = "box.start")
+        val engine = NekoEngine(
+            configProvider = { EngineConfig("p1", listOf(standardProfile()), RULE_SET_CONFIG) },
+            core = FakeCore(box, events),
+            generationIsCurrent = { true },
+            tunnel = FakeTunnel(events),
+        )
+
+        checkNotNull(runCatching { engine.start(command(12)) }.exceptionOrNull())
+        assertEquals(1, events.count { it == "box.start" })
+    }
+
+    @Test
+    fun strippingRemoteRulesetsKeepsLocalSetsAndMixedRules() {
+        val json = """{"route":{"rules":[{"domain_suffix":[".ru"],"outbound":"direct"},""" +
+            """{"rule_set":["geoip-ru","custom-local"],"outbound":"direct"},""" +
+            """{"rule_set":["geosite-category-ru"],"domain":["a.example"],"outbound":"direct"},""" +
+            """{"rule_set":["geosite-category-ru"],"outbound":"direct"}],""" +
+            """"rule_set":[{"type":"remote","tag":"geoip-ru","url":"u1"},""" +
+            """{"type":"remote","tag":"geosite-category-ru","url":"u2"},""" +
+            """{"type":"local","tag":"custom-local","path":"p"}],"final":"proxy"}}"""
+
+        val stripped = kotlinx.serialization.json.Json.parseToJsonElement(stripRemoteRuleSets(json)).toString()
+
+        assertEquals(
+            """{"route":{"rules":[{"domain_suffix":[".ru"],"outbound":"direct"},""" +
+                """{"rule_set":["custom-local"],"outbound":"direct"},""" +
+                """{"domain":["a.example"],"outbound":"direct"}],""" +
+                """"rule_set":[{"type":"local","tag":"custom-local","path":"p"}],"final":"proxy"}}""",
+            stripped,
+        )
+        assertEquals("{}", stripRemoteRuleSets("{}"))
+        assertEquals("not json", stripRemoteRuleSets("not json"))
+    }
+
     private fun command(generation: Long, id: String = "p1") =
         ConnectionCommand(generation, DesiredConnection.Running(id))
 
@@ -160,6 +234,16 @@ class NekoEngineTest {
             localAddresses = listOf("10.0.0.2/32"),
         ),
     )
+
+    private companion object {
+        const val RULE_SET_CONFIG = """{"route":{"rules":[{"domain_suffix":[".ru",".su"],"outbound":"direct"},""" +
+            """{"rule_set":["geoip-ru","geosite-category-ru"],"outbound":"direct"}],""" +
+            """"rule_set":[{"type":"remote","tag":"geoip-ru","format":"binary",""" +
+            """"url":"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs","download_detour":"proxy"},""" +
+            """{"type":"remote","tag":"geosite-category-ru","format":"binary",""" +
+            """"url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs","download_detour":"proxy"}],""" +
+            """"final":"proxy"}}"""
+    }
 
     private class FakeCore(
         private val box: NekoBox,

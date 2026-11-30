@@ -26,11 +26,6 @@ class ConnectionCoordinator(
     private val shuttingDown = AtomicBoolean()
     private val actor: Job = scope.launch {
         for (ignored in wakeups) {
-            // The actor is the only consumer of commands: if it ever dies, every later
-            // command is accepted but never reconciled, so the UI hangs in Подключение /
-            // Отключение forever with nothing in the log. Anything thrown by reconcile()
-            // (including a native failure surfacing as an exception) must therefore be
-            // reported and swallowed here, never allowed to terminate the loop.
             try {
                 reconcile()
             } catch (cancellation: CancellationException) {

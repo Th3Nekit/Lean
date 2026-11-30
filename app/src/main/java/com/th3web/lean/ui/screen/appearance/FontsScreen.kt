@@ -39,13 +39,6 @@ import com.th3web.lean.ui.theme.LeanFonts
 import com.th3web.lean.ui.theme.LeanType
 import com.th3web.lean.ui.tr
 
-/**
- * «Шрифты», two families, a size ladder, a weight delta and two typographic switches.
- *
- * Size is five discrete steps, not a slider: a new size is a new `TextStyle` identity, which
- * throws away every cached text layout in the app. Five taps are fine; ninety frames of drag
- * are not.
- */
 @Composable
 fun AppearanceFontsScreen(onBack: () -> Unit) {
     val repo = LeanApp.instance.settings
@@ -125,11 +118,6 @@ fun AppearanceFontsScreen(onBack: () -> Unit) {
     }
 }
 
-/**
- * A family option rendered in that family. Copying the row role rather than declaring a
- * style keeps the sample following «Размер текста» and «Жирность» too, so the dialog shows
- * the actual combination the user would get.
- */
 @Composable
 private fun FontRow(key: String, label: String, selected: Boolean, onClick: () -> Unit) {
     Row(

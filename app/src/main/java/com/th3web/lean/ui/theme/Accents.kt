@@ -10,59 +10,26 @@ import kotlin.math.abs
 import kotlin.math.pow
 import android.graphics.Color as AndroidColor
 
-/**
- * Seed accents: each accent is a full hand-tuned
- * primary/secondary/tertiary tone-set on the same muted ladder as the original
- * steel (primary = T80, onPrimary = T20, container = T30, onContainer = T90,
- * inversePrimary = T40). Surfaces, outlines, error and the reserved sage
- * [LeanColors.Connected] are seed-invariant, a seed repoints only accent
- * roles on top of the dark/AMOLED base via [LeanAccent.applyTo], or on the
- * light base via [LeanAccent.applyToLight] (the standard MD3 light mapping,
- * derived from the same stored tone-set, see the `light*` properties).
- */
 data class LeanAccent(
-    val nameRu: String,      // Russian display name — also the tr() key
-    val seed: Long,          // stored in Settings.accentColor; == primary ARGB
+    val nameRu: String,
+    val seed: Long,
     val primary: Color, val onPrimary: Color, val primaryContainer: Color, val onPrimaryContainer: Color, val inversePrimary: Color,
     val secondary: Color, val onSecondary: Color, val secondaryContainer: Color, val onSecondaryContainer: Color,
     val tertiary: Color, val onTertiary: Color, val tertiaryContainer: Color, val onTertiaryContainer: Color,
-    val dim: Color,          // tone-60 — connecting arc (LeanColors.AccentDim)
-    val connecting: Color,   // "accent in motion" (LeanColors.Connecting)
+    val dim: Color,
+    val connecting: Color,
 ) {
-    // ── Light-mode roles, the standard MD3 light mapping over the same stored
-    // tone-set, so every seed gets a light counterpart with zero extra tuning:
-    // primary flips to the hand-tuned tone-40 ([inversePrimary]), containers
-    // flip to the hand-tuned light pastels (the dark on*Container tones), and
-    // the dark on* inks become the light containers' inks. Secondary/tertiary
-    // tone-40s are interpolated between the stored T30 container and T80 tone
-    // (T40 ≈ 20% of the way), close enough on these muted, low-chroma hues.
-
-    /** Light-mode primary, the hand-tuned tone-40 (== [inversePrimary]). */
     val lightPrimary: Color get() = inversePrimary
 
-    /** Light-mode onPrimary, white (T100) on the tone-40 primary. */
     val lightOnPrimary: Color get() = Color.White
 
-    /** Light-mode [LeanColors.AccentDim]: the stored tone-60 reads as the *quieter* accent on light. */
     val lightDim: Color get() = dim
 
-    /** Light-mode "accent in motion", ≈T47, between the strong T40 and the dim T60. */
     val lightConnecting: Color get() = lerp(inversePrimary, dim, 0.35f)
 
-    private val lightSecondary: Color get() = lerp(secondaryContainer, secondary, 0.2f) // ≈T40
-    private val lightTertiary: Color get() = lerp(tertiaryContainer, tertiary, 0.2f)    // ≈T40
+    private val lightSecondary: Color get() = lerp(secondaryContainer, secondary, 0.2f)
+    private val lightTertiary: Color get() = lerp(tertiaryContainer, tertiary, 0.2f)
 
-    /**
-     * Repoints the accent roles of [base]; outline/error/text roles are never
-     * touched. [tintAmount] is the fraction of [primary] blended into the neutral
-     * surface/background ladder via [tintNeutral], which preserves each token's
-     * luminance so surfaces shift *hue*, not brightness (MD3 tonal surfaces).
-     * The tint follows the seed because it lerps toward this accent's [primary].
-     *
-     * The amount is a parameter rather than the frozen [LeanNeutralTintAmount]
-     * because «Оформление → Оттенок поверхностей» owns it now. Pass `0f` for an
-     * untinted ladder: that is what AMOLED does unless the user opts in.
-     */
     fun applyTo(base: ColorScheme, tintAmount: Float = LeanNeutralTintAmount): ColorScheme {
         val repointed = base.copy(
             primary = primary, onPrimary = onPrimary,
@@ -75,8 +42,6 @@ data class LeanAccent(
         )
         if (tintAmount <= 0f) return repointed
         fun t(c: Color): Color = tintNeutral(c, primary, tintAmount)
-        // Tint the neutral surface/background ladder only. Text (onSurface*,
-        // onBackground), outline, outlineVariant, inverse* and scrim stay as-is.
         return repointed.copy(
             background = t(repointed.background),
             surface = t(repointed.surface),
@@ -91,19 +56,6 @@ data class LeanAccent(
         )
     }
 
-    /**
-     * Light-mode counterpart of [applyTo], repoints the accent roles of a
-     * light [base] using the MD3 light mapping over this seed's stored
-     * tone-set (see the `light*` properties above); outline/error/text roles
-     * are never touched. [tintAmount] gives the light neutral ladder the same
-     * faint hue via [tintNeutral], toward the stored T80 [primary]
-     * (high-luminance, so renormalisation barely distorts), which keeps
-     * surfaces light *tinted* grays exactly like the dark path.
-     *
-     * Callers cap this lower than on the dark column: [tintNeutral]'s `k > 1`
-     * branch does not renormalise here, it darkens, so the top of the dark
-     * range would cost real contrast (see `AppearanceRanges.SURFACE_TINT_MAX_LIGHT`).
-     */
     fun applyToLight(base: ColorScheme, tintAmount: Float = LeanNeutralTintAmount): ColorScheme {
         val repointed = base.copy(
             primary = lightPrimary, onPrimary = lightOnPrimary,
@@ -132,8 +84,6 @@ data class LeanAccent(
 }
 
 object LeanAccents {
-
-    /** Default, reproduces today's look bit-for-bit (exact current Theme.kt values). */
     val Steel = LeanAccent(
         nameRu = "Сталь", seed = 0xFFB1C4E6,
         primary = Color(0xFFB1C4E6), onPrimary = Color(0xFF1C314D), primaryContainer = Color(0xFF34486A), onPrimaryContainer = Color(0xFFD6E2F9), inversePrimary = Color(0xFF46608A),
@@ -150,7 +100,6 @@ object LeanAccents {
         dim = Color(0xFF6FA39C), connecting = Color(0xFF86BBB3),
     )
 
-    /** Primary == reserved sage Connected, intentional: with this seed "connected" and "accent" converge. */
     val Green = LeanAccent(
         nameRu = "Зелень", seed = 0xFF98D1A6,
         primary = Color(0xFF98D1A6), onPrimary = Color(0xFF0E3A1E), primaryContainer = Color(0xFF275334), onPrimaryContainer = Color(0xFFB3EDC0), inversePrimary = Color(0xFF3C6A4A),
@@ -175,7 +124,6 @@ object LeanAccents {
         dim = Color(0xFFAC9260), connecting = Color(0xFFC4A975),
     )
 
-    /** Muted clay, stays clearly distinct from error #FFB4AB. */
     val Garnet = LeanAccent(
         nameRu = "Гранат", seed = 0xFFE5B6AF,
         primary = Color(0xFFE5B6AF), onPrimary = Color(0xFF442723), primaryContainer = Color(0xFF5E3C38), onPrimaryContainer = Color(0xFFFFDAD4), inversePrimary = Color(0xFF7A534D),
@@ -184,7 +132,6 @@ object LeanAccents {
         dim = Color(0xFFB3837C), connecting = Color(0xFFCC9D95),
     )
 
-    /** The neutral / "no-color" option, pure cool gray, no hue. */
     val Graphite = LeanAccent(
         nameRu = "Графит", seed = 0xFFC6CAD3,
         primary = Color(0xFFC6CAD3), onPrimary = Color(0xFF2F3338), primaryContainer = Color(0xFF45494F), onPrimaryContainer = Color(0xFFE2E6EE), inversePrimary = Color(0xFF5E626B),
@@ -195,33 +142,10 @@ object LeanAccents {
 
     val all = listOf(Steel, Teal, Green, Violet, Amber, Garnet, Graphite)
 
-    /**
-     * Synthesise a full tone-set for an arbitrary [argb] by rotating [Steel]'s fifteen
-     * stops onto the seed's hue, no `material-color-utilities`, no new dependency.
-     *
-     * Per stop: read its HSV, swap in the seed's hue, scale its saturation by how much
-     * more saturated the seed is than Steel's primary (with [chromaClamp] as the ceiling),
-     * then renormalise back to the stop'S own luminance. That last step is what makes the
-     * result usable: a raw hue rotation would leave a yellow "T80" far brighter than a
-     * blue one, and every contrast ratio the palette was tuned for would move. Holding the
-     * ladder fixed means the user gets exactly one degree of freedom (hue), while the
-     * muted chroma and the tonal steps stay inherited from the hand-tuned palette.
-     *
-     * Renormalisation runs in encoded space with the 1/2.2 exponent, so scaling the
-     * channels by `k` moves relative luminance by `k^2.2`, the inverse of what sRGB's
-     * transfer function does. ([tintNeutral] uses the un-gamma'd form because its
-     * corrections are a couple of percent; a hue rotation is not.)
-     *
-     * [nameRu] is the `#RRGGBB` string itself: there is no translation for a colour the
-     * user invented, and the picker prints it verbatim instead of through `tr()`.
-     */
     fun fromSeed(argb: Long, chromaClamp: Int = SettingsDefaults.ACCENT_CHROMA): LeanAccent {
         val seedHsv = hsvOf(Color((argb or 0xFF000000L).toInt()))
         val templateHsv = hsvOf(Steel.primary)
         val hue = seedHsv[HSV_H]
-        // How much more saturated the seed is than the template's primary. A near-gray
-        // seed shrinks the whole ladder toward neutral (which is what "Графит" looks
-        // like); a vivid one is pulled back by the ceiling below.
         val scale = if (templateHsv[HSV_S] <= 1e-3f) 0f else seedHsv[HSV_S] / templateHsv[HSV_S]
         val ceiling = (chromaClamp / 100f).coerceIn(0f, 1f)
         fun stop(template: Color): Color = rotate(template, hue, scale, ceiling)
@@ -246,16 +170,6 @@ object LeanAccents {
         )
     }
 
-    /**
-     * A stored seed → its accent. A preset seed wins by exact match; anything else is
-     * synthesised by [fromSeed] so the custom/wallpaper sources need no second colour path.
-     *
-     * The [SettingsDefaults.ACCENT_LEGACY_DEFAULT] special case is load-bearing, not
-     * legacy cruft: that near-white `#F3F4F7` is what every install from the monochrome
-     * era still carries, and it is the DEFAULT, so it is also what a fresh install writes.
-     * Before this method could synthesise, it fell through to `?: Steel`. Removing the
-     * fallback without this branch would repaint every one of those installs near-white.
-     */
     fun resolve(argb: Long, chromaClamp: Int = SettingsDefaults.ACCENT_CHROMA): LeanAccent =
         all.firstOrNull { it.seed == argb }
             ?: if (argb == SettingsDefaults.ACCENT_LEGACY_DEFAULT) Steel else fromSeed(argb, chromaClamp)
@@ -264,23 +178,17 @@ object LeanAccents {
 private const val HSV_H = 0
 private const val HSV_S = 1
 
-/** HSV triple of [color]; `android.graphics.Color.colorToHSV` is API 1, so no guard. */
 internal fun hsvOf(color: Color): FloatArray {
     val hsv = FloatArray(3)
     AndroidColor.colorToHSV(color.toArgb(), hsv)
     return hsv
 }
 
-/**
- * Shortest angular distance between two hues, in degrees (0..180): the wrap-around is
- * the reason: red at 358° and red at 4° are six degrees apart, not 354.
- */
 internal fun hueDistance(a: Float, b: Float): Float {
     val d = abs(a - b) % 360f
     return if (d > 180f) 360f - d else d
 }
 
-/** One [LeanAccents.fromSeed] stop: hue swap + clamped saturation + luminance restore. */
 private fun rotate(template: Color, hue: Float, satScale: Float, satCeiling: Float): Color {
     val hsv = hsvOf(template)
     hsv[HSV_H] = hue
@@ -288,8 +196,6 @@ private fun rotate(template: Color, hue: Float, satScale: Float, satCeiling: Flo
     val shifted = Color(AndroidColor.HSVToColor(hsv))
     val want = template.luminance()
     val have = shifted.luminance()
-    // Near-black stops carry no visible hue and scaling them is explosive, the same
-    // guard tintNeutral makes, for the same reason.
     if (want <= 1e-4f || have <= 1e-4f) return template
     val k = (want / have).pow(1f / SRGB_GAMMA)
     return Color(

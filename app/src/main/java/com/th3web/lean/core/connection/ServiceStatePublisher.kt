@@ -19,16 +19,6 @@ class ServiceStatePublisher(
     private var destroyed = false
     private var terminalStatePublished = false
 
-    /**
-     * True while the last terminal state shown to the user is an [VpnState.Error].
-     *
-     * A failed connect publishes Error and then immediately tears the service down, and
-     * that teardown publishes its own Stopping/Disconnected. Without this flag the error
-     * was overwritten within milliseconds, exactly the reported "ошибка появляется на
-     * миллисекунду и пропадает", which left both the user and the log with no clue what
-     * actually failed. The error therefore survives until the user genuinely asks to
-     * connect again.
-     */
     private var lastTerminalWasError = false
 
     override fun onCommandSubmitted(command: ConnectionCommand) {
@@ -81,8 +71,6 @@ class ServiceStatePublisher(
         terminalStatePublished = true
         target.clearTraffic()
         target.clearGroups()
-        // Keep a surfaced Error on screen: the Disconnected that follows it is only the
-        // teardown of that same failure, not new information (see [lastTerminalWasError]).
         if (!(lastTerminalWasError && state is VpnState.Disconnected)) {
             target.setState(state)
         }

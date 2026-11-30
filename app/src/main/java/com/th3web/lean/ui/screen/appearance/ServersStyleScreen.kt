@@ -1,5 +1,7 @@
 package com.th3web.lean.ui.screen.appearance
 
+import com.th3web.lean.ui.NewFeature
+import com.th3web.lean.ui.rememberNew
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,21 +40,14 @@ import com.th3web.lean.ui.screen.rememberAppearanceEditor
 import com.th3web.lean.ui.screen.rememberLook
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.tr
+import kotlinx.coroutines.launch
 
-/**
- * «Список серверов», how a row reads at a glance: its ping, its tags, and how the selected
- * one announces itself.
- *
- * The showcase opens on the servers scene, where all three sample rows sit in different
- * latency tiers, «Цвет пинга» and «Пороги пинга» are only judgeable side by side.
- */
 @Composable
 fun AppearanceServersStyleScreen(onBack: () -> Unit) {
     val repo = LeanApp.instance.settings
     val settings by repo.state.collectAsStateWithLifecycle()
     val editor = rememberAppearanceEditor(settings)
-    // The rail's draft clears when its own committed value lands, not on release, releasing
-    // first would show the old number for the frames the DataStore write takes.
+    val scope = rememberCoroutineScope()
     var washDraft by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(settings.selectionWash) { washDraft = null }
     val shown = remember(settings, washDraft) {
@@ -98,14 +94,8 @@ fun AppearanceServersStyleScreen(onBack: () -> Unit) {
                 LeanIcon.Layers, LeanColors.Blue, tr("Теги протоколов"),
                 tr("Плашки под именем сервера"), settings.showTags,
             ) { on -> editor.edit { setShowTags(on) } }
-            // Kind toggles only make sense while the tags themselves are on; showing
-            // them regardless would offer a choice with no visible effect.
             if (settings.showTags) {
                 val kinds = settings.serverTagKinds
-                // The last kind cannot be switched off: an empty set would blank every
-                // row while the master toggle still reads on, which looks like a bug
-                // rather than a setting. Turning them all off is what «Теги протоколов»
-                // above is for.
                 fun toggle(flag: Char, on: Boolean) {
                     val next = if (on) (kinds + flag) else kinds.filter { it != flag }
                     if (next.isNotEmpty()) editor.edit { setServerTagKinds(next.toString()) }
@@ -126,6 +116,16 @@ fun AppearanceServersStyleScreen(onBack: () -> Unit) {
                     tr("TCP, WS, gRPC, QUIC…"), 't' in kinds,
                 ) { on -> toggle('t', on) }
             }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        LeanGroup {
+            LeanToggleItem(
+                LeanIcon.Lang, LeanColors.Violet, tr("Описание подписки"),
+                tr("Текст провайдера в карточке: поддержка, инструкции, счётчики"),
+                settings.subscriptionNotes,
+                isNew = rememberNew(NewFeature.SUBSCRIPTION_NOTES),
+            ) { on -> scope.launch { repo.setSubscriptionNotes(on) } }
         }
 
         KnobSegments(
@@ -162,14 +162,6 @@ fun AppearanceServersStyleScreen(onBack: () -> Unit) {
     }
 }
 
-/**
- * The three tier boundaries as plain numbers.
- *
- * Text fields rather than sliders: the useful range runs to five seconds, so a slider would
- * either carry hundreds of tick marks or lose the ten-millisecond precision that makes the
- * setting worth having. Out-of-order values are not rejected here: the settings read
- * mapping clamps the triple in ascending order, so no tier can ever become unreachable.
- */
 @Composable
 private fun ThresholdDialog(
     settings: Settings,
@@ -215,8 +207,6 @@ private fun ThresholdDialog(
 private fun ThresholdField(label: String, value: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
-        // Digits only: the field feeds a comparison against a measured latency, and a stray
-        // character would silently fall back to the previous value on confirm.
         onValueChange = { raw -> onChange(raw.filter { it.isDigit() }.take(4)) },
         singleLine = true,
         label = { Text(label) },

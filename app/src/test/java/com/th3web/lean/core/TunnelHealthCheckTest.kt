@@ -1,12 +1,13 @@
 package com.th3web.lean.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TunnelHealthCheckTest {
-
     @Test
-    fun `a passing probe asks for nothing`() {
+    fun aPassingProbeAsksForNothing() {
         val health = TunnelHealthCheck()
 
         assertEquals(TunnelHealthCheck.Action.None, health.onProbe(ok = true))
@@ -14,14 +15,14 @@ class TunnelHealthCheckTest {
     }
 
     @Test
-    fun `one failure is not enough to touch the tunnel`() {
+    fun oneFailureIsNotEnoughToTouchTheTunnel() {
         val health = TunnelHealthCheck()
 
         assertEquals(TunnelHealthCheck.Action.None, health.onProbe(ok = false))
     }
 
     @Test
-    fun `two failures in a row reset the connections`() {
+    fun twoFailuresInARowResetTheConnections() {
         val health = TunnelHealthCheck()
 
         health.onProbe(ok = false)
@@ -30,7 +31,7 @@ class TunnelHealthCheckTest {
     }
 
     @Test
-    fun `the reset is asked for once, not on every later failure`() {
+    fun theResetIsAskedForOnceNotOnEveryLaterFailure() {
         val health = TunnelHealthCheck()
 
         health.onProbe(ok = false)
@@ -40,7 +41,7 @@ class TunnelHealthCheckTest {
     }
 
     @Test
-    fun `a tunnel that stays silent after the reset is restarted`() {
+    fun aTunnelThatStaysSilentAfterTheResetIsRestarted() {
         val health = TunnelHealthCheck()
 
         repeat(3) { health.onProbe(ok = false) }
@@ -49,28 +50,26 @@ class TunnelHealthCheckTest {
     }
 
     @Test
-    fun `a restart starts the evidence over, so the new session is judged on its own`() {
+    fun aRestartStartsTheEvidenceOverSoTheNewSessionIsJudgedOnItsOwn() {
         val health = TunnelHealthCheck()
         repeat(4) { health.onProbe(ok = false) }
 
         assertEquals(0, health.failures)
-        // The very next failure must not escalate straight back to a restart.
         assertEquals(TunnelHealthCheck.Action.None, health.onProbe(ok = false))
     }
 
     @Test
-    fun `a single success clears the history`() {
+    fun aSingleSuccessClearsTheHistory() {
         val health = TunnelHealthCheck()
         health.onProbe(ok = false)
 
         health.onProbe(ok = true)
 
-        // Were the failure still counted, this one would reset the connections.
         assertEquals(TunnelHealthCheck.Action.None, health.onProbe(ok = false))
     }
 
     @Test
-    fun `reset forgets the history too`() {
+    fun resetForgetsTheHistoryToo() {
         val health = TunnelHealthCheck()
         health.onProbe(ok = false)
 
@@ -80,11 +79,39 @@ class TunnelHealthCheckTest {
     }
 
     @Test
-    fun `the escalation thresholds are the ones the service relies on`() {
-        // The ladder is only meaningful if "reset" comes strictly before "restart" and
-        // both are reachable: a misordering would make the invisible fix unreachable and
-        // every silent tunnel would be answered with a visible reconnect.
+    fun theEscalationThresholdsAreTheOnesTheServiceReliesOn() {
         assertEquals(2, TunnelHealthCheck.FAILURES_BEFORE_RESET)
         assertEquals(4, TunnelHealthCheck.FAILURES_BEFORE_RESTART)
     }
+
+    @Test
+    fun aQuietTunnelNobodyDoubtsWaitsOutTheIdleThreshold() {
+        val idleMs = TunnelHealthCheck.IDLE_BEFORE_PROBE_MS
+        val start = 1_000_000_000L
+
+        assertFalse(TunnelHealthCheck.probeDue(start + ms(idleMs - 1), start, start, null, idleMs))
+        assertTrue(TunnelHealthCheck.probeDue(start + ms(idleMs), start, start, null, idleMs))
+    }
+
+    @Test
+    fun trafficArrivingKeepsAnUndoubtedTunnelFromBeingProbed() {
+        val idleMs = TunnelHealthCheck.IDLE_BEFORE_PROBE_MS
+        val start = 1_000_000_000L
+        val now = start + ms(idleMs * 3)
+
+        assertFalse(TunnelHealthCheck.probeDue(now, now - ms(1_000), start, null, idleMs))
+    }
+
+    @Test
+    fun aFailedProbeIsConfirmedOnTheShortClockNotAfterAnotherIdleWait() {
+        val idleMs = TunnelHealthCheck.IDLE_BEFORE_PROBE_IDLE_MS
+        val failedAt = 5_000_000_000L
+        val retry = TunnelHealthCheck.RETRY_AFTER_FAILURE_MS
+
+        assertFalse(TunnelHealthCheck.probeDue(failedAt + ms(retry - 1), failedAt, failedAt, failedAt, idleMs))
+        assertTrue(TunnelHealthCheck.probeDue(failedAt + ms(retry), failedAt, failedAt, failedAt, idleMs))
+        assertTrue(retry < TunnelHealthCheck.IDLE_BEFORE_PROBE_MS)
+    }
+
+    private fun ms(value: Long) = value * 1_000_000L
 }

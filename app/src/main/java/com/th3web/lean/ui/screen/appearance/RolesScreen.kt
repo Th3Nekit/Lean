@@ -39,15 +39,6 @@ import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.theme.LeanPalette
 import com.th3web.lean.ui.tr
 
-/**
- * «Цвета по ролям», ten semantic slots, not twenty-seven tokens.
- *
- * Twenty-seven tokens times four themes is a machine for producing unreadable screenshots
- * in a support thread. Ten slots each cover the group of tokens that always moved together
- * anyway, every row shows the colour the app is really drawing (an override or the resolved
- * default), and a slot whose contrast against its partner falls below 3:1 says so, a
- * warning, not a refusal, because a deliberate low-contrast look is still the user's call.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppearanceRolesScreen(onBack: () -> Unit) {
@@ -131,7 +122,6 @@ fun AppearanceRolesScreen(onBack: () -> Unit) {
     }
 }
 
-/** The ten slots, in the order they build a screen up from its canvas. */
 private val ROLES: List<Pair<String, String>> = listOf(
     AppearanceRoles.BACKGROUND to "Фон",
     AppearanceRoles.SURFACE to "Карточки",
@@ -145,14 +135,6 @@ private val ROLES: List<Pair<String, String>> = listOf(
     AppearanceRoles.TAG to "Теги",
 )
 
-/**
- * The one token of each slot that a swatch can show.
- *
- * A slot covers a group, «Панели» is `SurfaceVariant` + `SurfaceElevated` + two MD3
- * container roles, and the override is applied to the whole group inside the palette
- * resolver. This picks the member that best represents the group visually; it is a display
- * decision, not a second definition of what a slot means.
- */
 private fun roleInk(palette: LeanPalette, key: String): Color = when (key) {
     AppearanceRoles.BACKGROUND -> palette.background
     AppearanceRoles.SURFACE -> palette.surface
@@ -166,21 +148,12 @@ private fun roleInk(palette: LeanPalette, key: String): Color = when (key) {
     else -> palette.tagInk
 }
 
-/**
- * What each slot has to stay legible against, or null when nothing meaningful reads on it.
- *
- * A canvas is judged against the text that sits on it; an ink against the canvas. «Контуры»
- * is excluded: a hairline is a hair away from its background, the
- * shipping default already sits well under 3:1, so checking it would put a permanent
- * warning next to a colour that is correct.
- */
 private fun contrastPartner(palette: LeanPalette, key: String): Color? = when (key) {
     AppearanceRoles.BACKGROUND, AppearanceRoles.SURFACE, AppearanceRoles.PANEL -> palette.textPrimary
     AppearanceRoles.OUTLINE -> null
     else -> palette.background
 }
 
-/** WCAG relative-luminance contrast, the same formula the accessibility guidance uses. */
 private fun contrastRatio(a: Color, b: Color): Float {
     val la = a.luminance() + 0.05f
     val lb = b.luminance() + 0.05f
@@ -189,5 +162,4 @@ private fun contrastRatio(a: Color, b: Color): Float {
 
 private fun hexOf(color: Color): String = "#%06X".format(color.toArgb().toLong() and 0xFFFFFFL)
 
-/** Below this a pairing is called out. 3:1 is the WCAG floor for large text and UI parts. */
 private const val MinContrast = 3f

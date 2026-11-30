@@ -1,5 +1,6 @@
 package com.th3web.lean.core
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Assert.assertThrows
@@ -13,23 +14,26 @@ import com.th3web.lean.data.model.TlsSettings
 import com.th3web.lean.data.model.TransportSettings
 import java.io.File
 
-/**
- * Generates a sing-box config per protocol/routing variant and writes them to
- * `build/generated-configs/`. CI then runs `sing-box check` on each, validating
- * the schema against the real core (our only schema test without a device).
- *
- * The asserts are sanity checks; the real validation is `sing-box check` in CI.
- */
 class SingBoxConfigTest {
+    @Test
+    fun privateProxyAddressOverridesLanBypass() {
+        val p = profile("VLESS", Outbound.Vless(server = "proxy.example.com", serverPort = 443, uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"))
+        val config = kotlinx.serialization.json.Json.parseToJsonElement(
+            SingBoxConfig.buildJson(p, Settings(bypassLan = true, proxyIpAddresses = listOf("10.20.30.40"))),
+        ) as kotlinx.serialization.json.JsonObject
+        val route = config["route"] as kotlinx.serialization.json.JsonObject
+        val rules = route["rules"] as kotlinx.serialization.json.JsonArray
+        val forced = rules.indexOfFirst { it.toString().contains("10.20.30.40/32") }
+        val private = rules.indexOfFirst { it.toString().contains("ip_is_private") }
+        assertTrue("private destination must reach proxy before LAN bypass", forced >= 0 && forced < private)
+        assertTrue(rules[forced].toString().contains("proxy"))
+    }
 
-    // CI runs on a fresh checkout; just ensure the dirs exist. (JUnit builds a
-    // new instance per @Test, so clearing here would wipe siblings' output.)
     private val outDir = File("build/generated-configs").apply { mkdirs() }
     private val smokeDir = File("build/generated-configs/smoke").apply { mkdirs() }
     private fun emit(name: String, profile: Profile, settings: Settings) {
         val json = SingBoxConfig.buildJson(profile, settings)
         File(outDir, "$name.json").writeText(json)
-        // Smoke variant (loopback inbound, no TUN) for CI `sing-box run` testing.
         File(smokeDir, "$name.json").writeText(SingBoxConfig.buildJson(profile, settings, smoke = true))
         assertTrue("$name: missing tun inbound", json.contains("\"type\": \"tun\""))
         assertTrue("$name: missing proxy outbound", json.contains("\"tag\": \"proxy\""))
@@ -38,16 +42,6 @@ class SingBoxConfigTest {
 
     private fun profile(name: String, o: Outbound) = Profile(name = name, outbound = o)
 
-    /**
-     * A helper-backed profile emits a shape nothing else does — a socks outbound pointing
-     * at a local port, plus a `direct` INBOUND that rewrites the destination to the real
-     * server, plus a first-position route rule sending that inbound straight out.
-     *
-     * Written into the smoke dir so CI actually STARTS it with the pinned core. That is
-     * the point: the direct inbound's options are a part of sing-box that our other
-     * configs never touch (and whose outbound twin is deprecated upstream), so a schema
-     * drift here would otherwise surface as a tunnel that fails to come up on a device.
-     */
     private fun emitPlugin(name: String, profile: Profile) {
         val ports = mapOf(profile.id to SingBoxConfig.PluginPorts(socksPort = 18080, mappingPort = 18081))
         val json = SingBoxConfig.buildJson(listOf(profile), Settings(), smoke = true, plugins = ports)
@@ -58,7 +52,6 @@ class SingBoxConfigTest {
         assertTrue("$name: helper socks port missing", json.contains("\"server_port\": 18080"))
         assertTrue("$name: mapping inbound missing", json.contains("\"listen_port\": 18081"))
         assertTrue("$name: mapping must rewrite to the real server", json.contains("\"override_address\""))
-        // The rule that stops the helper proxying itself through the tunnel it provides.
         assertTrue("$name: mapping inbound must be routed direct", json.contains("\"plugin-map-${profile.id}\""))
     }
 
@@ -92,14 +85,6 @@ class SingBoxConfigTest {
         ),
     )
 
-    /**
-     * The other mapping shape: a SOCKS listener instead of a fixed redirect, for the
-     * helpers that name their own destinations (olcRTC, and Xray carrying an XHTTP node).
-     *
-     * Emitted into the smoke dir for the same reason [emitPlugin] is — CI STARTS this
-     * with the pinned core, and a `mixed` inbound sitting on a loopback port beside a tun
-     * is a combination none of the other configs exercise.
-     */
     private fun emitSocksPlugin(name: String, profile: Profile) {
         val ports = mapOf(profile.id to SingBoxConfig.PluginPorts(socksPort = 18080, mappingPort = 18081))
         val json = SingBoxConfig.buildJson(listOf(profile), Settings(), smoke = true, plugins = ports)
@@ -109,8 +94,6 @@ class SingBoxConfigTest {
         assertTrue("$name: proxy must be a socks outbound to the helper", json.contains("\"type\": \"socks\""))
         assertTrue("$name: mapping inbound must be a socks listener", json.contains("\"type\": \"mixed\""))
         assertTrue("$name: mapping port missing", json.contains("\"listen_port\": 18081"))
-        // A fixed redirect here would send every destination the helper names to the one
-        // server, which for olcRTC is a meeting service and for Xray a CDN edge.
         assertTrue("$name: a socks mapping must not rewrite the destination", !json.contains("\"override_address\""))
         assertTrue("$name: mapping inbound must be routed direct", json.contains("\"plugin-map-${profile.id}\""))
     }
@@ -136,8 +119,6 @@ class SingBoxConfigTest {
         ),
     )
 
-    /** Without allocated ports there is no helper to point at, and emitting anything at
-     * all would be a tunnel that connects and carries nothing. It must fail loudly. */
     @Test
     fun pluginOutboundWithoutPortsIsRejected() {
         val p = profile("naive", Outbound.Naive(server = "naive.example.com", serverPort = 443))
@@ -162,7 +143,6 @@ class SingBoxConfigTest {
                     serverName = "www.microsoft.com",
                     utlsFingerprint = "chrome",
                     reality = RealitySettings(
-                        // Valid 43-char base64url → exactly 32 bytes (x25519 key length).
                         publicKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
                         shortId = "0123abcd",
                     ),
@@ -231,8 +211,6 @@ class SingBoxConfigTest {
             Outbound.Shadowsocks(
                 server = "ss.example.com",
                 serverPort = 8388,
-                // Classic AEAD method: key is derived from the password, so any
-                // string is valid (2022 methods require an exact-length b64 key).
                 method = "aes-256-gcm",
                 password = "lean-shadowsocks-password",
             ),
@@ -275,22 +253,14 @@ class SingBoxConfigTest {
         Settings(),
     )
 
-    /**
-     * Single WireGuard server: emitted as a top-level "endpoints" entry whose tag
-     * is TAG_PROXY (so route.final "proxy" and the DNS detour resolve to it). The
-     * shared emit() asserts already cover "tag": "proxy" + "final": "proxy" — here
-     * we additionally check the endpoint shape so CI `sing-box check`/`run` sees a
-     * real wireguard endpoint, not an outbound.
-     */
     @Test
     fun wireguardSingle() {
         val settings = Settings()
         val p = profile(
             "WireGuard",
             Outbound.WireGuard(
-                server = "192.0.2.1", // IP literal: WG resolves the peer at start; CI has no DNS for a domain
+                server = "192.0.2.1",
                 serverPort = 51820,
-                // Valid 44-char base64 → 32 bytes (x25519 key length).
                 privateKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEA=",
                 peerPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFA=",
                 localAddresses = listOf("10.0.0.2/32", "fd00::2/128"),
@@ -306,7 +276,6 @@ class SingBoxConfigTest {
         assertTrue("wireguard: missing wireguard endpoint", json.contains("\"type\": \"wireguard\""))
         assertTrue("wireguard: endpoint must use proxy tag", json.contains("\"tag\": \"proxy\""))
         assertTrue("wireguard: missing final proxy", json.contains("\"final\": \"proxy\""))
-        // The WG endpoint must NOT also appear as an outbound.
         assertTrue("wireguard: must not emit a wg outbound under outbounds",
             !json.substringBefore("\"endpoints\"").contains("\"type\": \"wireguard\""))
     }
@@ -331,11 +300,6 @@ class SingBoxConfigTest {
         assertTrue(error.message.orEmpty().contains("localAddresses"))
     }
 
-    /**
-     * Mixed group (vless outbound + wireguard endpoint) in auto mode: vless goes to
-     * "outbounds", wg to "endpoints", and BOTH "node-<id>" tags feed urltest +
-     * selector. Validates that an endpoint tag is a legal urltest/selector target.
-     */
     @Test
     fun wireguardMixedAuto() {
         val vless = profile(
@@ -350,7 +314,7 @@ class SingBoxConfigTest {
         val wg = profile(
             "WireGuard",
             Outbound.WireGuard(
-                server = "192.0.2.1", // IP literal: WG resolves the peer at start; CI has no DNS for a domain
+                server = "192.0.2.1",
                 serverPort = 51820,
                 privateKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEA=",
                 peerPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFA=",
@@ -366,7 +330,6 @@ class SingBoxConfigTest {
         assertTrue("wg-mixed: missing wireguard endpoint", json.contains("\"type\": \"wireguard\""))
         assertTrue("wg-mixed: missing urltest", json.contains("\"type\": \"urltest\""))
         assertTrue("wg-mixed: missing selector", json.contains("\"type\": \"selector\""))
-        // Both nodes' tags must be referenced (own definition + urltest + selector).
         assertTrue("wg-mixed: vless node tag missing", json.contains("\"node-${vless.id}\""))
         assertTrue("wg-mixed: wg node tag missing", json.contains("\"node-${wg.id}\""))
     }
@@ -388,7 +351,6 @@ class SingBoxConfigTest {
                 awg = AmneziaParams(
                     jc = 4, jmin = 40, jmax = 70,
                     s1 = 86, s2 = 574,
-                    // H magic are uint32 (>Int.MAX) → carried & emitted as strings.
                     h1 = "1278178387", h2 = "2179286639",
                     h3 = "3344343040", h4 = "4286611653",
                 ),
@@ -403,7 +365,6 @@ class SingBoxConfigTest {
         )
     }
 
-    /** mux + TLS fragment toggles must produce a core-valid config. */
     @Test
     fun muxAndFragment() = emit(
         "vless-mux-fragment",
@@ -419,7 +380,6 @@ class SingBoxConfigTest {
         Settings(mux = true, fragment = true),
     )
 
-    /** "Авто · быстрейший": a multi-node group → urltest + selector. */
     @Test
     fun autoFastest() {
         val profiles = listOf(
@@ -458,12 +418,6 @@ class SingBoxConfigTest {
         assertTrue("auto: missing final proxy", json.contains("\"final\": \"proxy\""))
     }
 
-    /**
-     * Exclude-from-speed-test: an excluded node keeps its outbound and its
-     * selector entry (still manually selectable) but leaves the urltest group.
-     * Tag occurrence counts: own outbound tag + selector + urltest = 3 for an
-     * included node, 2 for an excluded one.
-     */
     @Test
     fun autoWithExcludedFromTest() {
         val a = profile(
@@ -492,15 +446,6 @@ class SingBoxConfigTest {
         assertTrue("auto-excluded: B must be outbound+selector only", occurrences(b.id) == 2)
     }
 
-    /**
-     * RU-direct routing must reference geosite-CATEGORY-ru (the real SagerNet set),
-     * NOT geosite-ru — "geosite-ru.srs" 404s, which fails rule-set init and stops the
-     * whole tunnel (the reported bug). geoip-ru is correct. The bootstrap resolver
-     * must be the system "local" server, not a blocked plain 1.1.1.1. Written to
-     * outDir for `sing-box check` (schema); NOT to smokeDir — `sing-box run` would try
-     * to download the set through the dead example.com proxy. URL correctness (a 404
-     * isn't reachable from a JVM test) is asserted by string match here.
-     */
     @Test
     fun ruDirectRuleSets() {
         val p = profile(
@@ -516,24 +461,12 @@ class SingBoxConfigTest {
         File(outDir, "ru-direct.json").writeText(json)
         assertTrue("ru-direct: geoip-ru url", json.contains("https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs"))
         assertTrue("ru-direct: geosite-category-ru url", json.contains("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs"))
-        // The 404-ing geosite-ru.srs must NEVER be emitted again.
         assertTrue("ru-direct: must NOT reference the 404 geosite-ru.srs", !json.contains("geosite-ru.srs"))
-        // The direct resolver is the Android platform resolver by default; no "detour" is
-        // ever emitted for it (dialed outside the routing engine, so it cannot loop
-        // through a proxy that is not up yet).
         val dnsDirect = jsonAfterTag(json, "dns-direct")
         assertTrue("ru-direct: dns-direct is the platform resolver", dnsDirect.contains("\"type\": \"local\""))
         assertTrue("ru-direct: dns-direct has no detour", !dnsDirect.contains("\"detour\""))
     }
 
-    /**
-     * «Глобальный режим» / RoutingMode.GLOBAL promises «Весь трафик через прокси» — the UI
-     * copy is that literal. ruDirect (and a user's own rule-sets) exist specifically to
-     * send SOME destinations around the tunnel, which contradicts that promise; Global
-     * must win. This is not cosmetic: on a restrictive/"whitelist" network, anything routed
-     * direct is simply dropped, so a leftover ru-direct rule under Global read as "the VPN
-     * doesn't work" for exactly the sites it matched, while the app reported Connected.
-     */
     @Test
     fun globalModeOverridesRuDirectAndCustomRuleSets() {
         val p = profile(
@@ -558,8 +491,6 @@ class SingBoxConfigTest {
         assertTrue("global: no geoip-ru rule_set reference", !global.contains("geoip-ru"))
         assertTrue("global: no custom rule_set reference", !global.contains("custom-0"))
 
-        // Same settings under RULE mode DOES emit them — this is Global's effect
-        // specifically, not ruDirect silently stopping working.
         val ruleMode = SingBoxConfig.buildJson(
             p,
             Settings(
@@ -572,11 +503,122 @@ class SingBoxConfigTest {
         assertTrue("rule mode: custom rule_set referenced", ruleMode.contains("custom-0"))
     }
 
-    /**
-     * Custom user rule-sets ("add your own geoip" like Incy/Happ): each http(s) URL
-     * becomes a remote rule_set routed DIRECT, independent of ruDirect; blank /
-     * non-http lines are dropped, and tags are stable ("custom-<i>").
-     */
+    @Test
+    fun selectiveModeProxiesOnlyRuleSets() {
+        val p = profile(
+            "VLESS",
+            Outbound.Vless(
+                server = "de.example.com", serverPort = 443,
+                uuid = "b831381d-6324-4d53-ad4f-8cda48b30811",
+                network = "tcp",
+                tls = TlsSettings(enabled = true, serverName = "de.example.com"),
+            ),
+        )
+        val json = SingBoxConfig.buildJson(
+            p,
+            Settings(
+                ruDirect = true,
+                routingMode = RoutingMode.SELECTIVE,
+                customRuleSets = listOf("https://example.com/my-geosite.srs"),
+            ),
+        )
+        File(outDir, "selective-rule-sets.json").writeText(json)
+        assertTrue("selective: route.final must be direct", json.contains("\"final\": \"direct\""))
+        assertTrue("selective: route.final must not be proxy", !json.contains("\"final\": \"proxy\""))
+        assertTrue("selective: custom rule_set declared", json.contains("custom-0"))
+        val rule = json.substringAfter("\"custom-0\"").substringBefore("}")
+        assertTrue("selective: custom rule-set must route to the proxy", rule.contains("\"outbound\": \"proxy\""))
+        assertTrue("selective: no .ru/.su direct rule", !json.contains("\"domain_suffix\""))
+        assertTrue("selective: no geoip-ru rule_set", !json.contains("geoip-ru"))
+
+        val bare = SingBoxConfig.buildJson(p, Settings(routingMode = RoutingMode.SELECTIVE))
+        assertTrue("selective (bare): still direct final", bare.contains("\"final\": \"direct\""))
+        assertTrue("selective (bare): proxy outbound still built", bare.contains("\"tag\": \"proxy\""))
+
+        val ruleMode = SingBoxConfig.buildJson(
+            p,
+            Settings(
+                ruDirect = true,
+                routingMode = RoutingMode.RULE,
+                customRuleSets = listOf("https://example.com/my-geosite.srs"),
+            ),
+        )
+        assertTrue("rule mode: final stays proxy", ruleMode.contains("\"final\": \"proxy\""))
+        val ruleModeRule = ruleMode.substringAfter("\"custom-0\"").substringBefore("}")
+        assertTrue("rule mode: custom rule-set routes direct", ruleModeRule.contains("\"outbound\": \"direct\""))
+    }
+
+    @Test
+    fun autoGroupListsTheFastestMeasuredNodeFirst() {
+        fun node(id: String, latency: Int?, excluded: Boolean = false) = profile(
+            id,
+            Outbound.Vless(server = "$id.example.com", serverPort = 443, uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"),
+        ).copy(id = id, latencyMs = latency, excludedFromTest = excluded)
+
+        val json = SingBoxConfig.buildJson(
+            listOf(
+                node("slow", 240),
+                node("untested", null),
+                node("fast", 31),
+                node("excluded", 5, excluded = true),
+            ),
+            Settings(),
+        )
+        File(outDir, "auto-order.json").writeText(json)
+        val config = kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject
+        val outbounds = config["outbounds"] as kotlinx.serialization.json.JsonArray
+        val auto = outbounds.map { it as kotlinx.serialization.json.JsonObject }
+            .first { (it["tag"] as kotlinx.serialization.json.JsonPrimitive).content == "auto" }
+        val order = (auto["outbounds"] as kotlinx.serialization.json.JsonArray)
+            .map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        assertEquals(listOf("node-fast", "node-slow", "node-untested"), order)
+
+        val selector = outbounds.map { it as kotlinx.serialization.json.JsonObject }
+            .first { (it["tag"] as kotlinx.serialization.json.JsonPrimitive).content == "proxy" }
+        val selectable = (selector["outbounds"] as kotlinx.serialization.json.JsonArray)
+            .map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        assertTrue("an excluded server stays selectable by hand", selectable.contains("node-excluded"))
+    }
+
+    @Test
+    fun rootRedirectReplacesTunWithLoopbackListeners() {
+        val p = profile("VLESS", Outbound.Vless(server = "de.example.com", serverPort = 443, uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"))
+        val ports = SingBoxConfig.RootPorts(tcp = 40001, dns = 40002, probe = 40003, ipv6 = true)
+        val settings = Settings(rootRedirect = true, fakeDns = true)
+        val json = SingBoxConfig.buildJson(listOf(p), settings, rootPorts = ports)
+        File(outDir, "root-redirect.json").writeText(json)
+        val config = kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject
+        val inbounds = (config["inbounds"] as kotlinx.serialization.json.JsonArray).map { it.toString() }
+        assertTrue("root: no tun inbound", inbounds.none { it.contains("\"type\":\"tun\"") })
+        assertTrue("root: v4 redirect", inbounds.any { it.contains("\"type\":\"redirect\"") && it.contains("\"127.0.0.1\"") && it.contains("40001") })
+        assertTrue("root: v6 redirect", inbounds.any { it.contains("\"type\":\"redirect\"") && it.contains("\"::1\"") && it.contains("40001") })
+        assertTrue("root: dns listener", inbounds.any { it.contains("\"tag\":\"dns-in\"") && it.contains("40002") })
+        assertTrue("root: probe listener", inbounds.any { it.contains("\"tag\":\"probe-in\"") && it.contains("40003") })
+        val rules = ((config["route"] as kotlinx.serialization.json.JsonObject)["rules"] as kotlinx.serialization.json.JsonArray).map { it.toString() }
+        assertTrue("root: dns hijack is the first rule", rules.first().contains("dns-in") && rules.first().contains("hijack-dns"))
+        assertTrue("root: no fakeip server", !json.contains("\"fakeip\""))
+        assertTrue(
+            "TEST-NET-1 probe is refused by the core, not dialed",
+            rules.any { it.contains("192.0.2.0/24") && it.contains("\"reject\"") },
+        )
+
+        val noV6 = SingBoxConfig.buildJson(listOf(p), settings, rootPorts = ports.copy(ipv6 = false))
+        assertTrue("root without ::1: no v6 listeners", !noV6.contains("redir-in6") && !noV6.contains("dns-in6"))
+
+        val proxyOnly = SingBoxConfig.buildJson(
+            listOf(p),
+            settings.copy(serviceMode = com.th3web.lean.data.SettingsDefaults.SERVICE_MODE_PROXY),
+            rootPorts = ports,
+        )
+        assertTrue("proxy mode: no redirect", !proxyOnly.contains("\"redirect\""))
+        assertTrue("proxy mode: mixed listener kept", proxyOnly.contains("proxy-in"))
+
+        val off = SingBoxConfig.buildJson(listOf(p), Settings(rootRedirect = false, fakeDns = true), rootPorts = ports)
+        assertTrue("off: tun inbound", off.contains("\"type\": \"tun\""))
+        assertTrue("off: no redirect", !off.contains("\"redirect\""))
+        assertTrue("off: fakeip kept", off.contains("\"fakeip\""))
+    }
+
     @Test
     fun customRuleSets() {
         val p = profile(
@@ -595,16 +637,9 @@ class SingBoxConfigTest {
         File(outDir, "custom-rulesets.json").writeText(json)
         assertTrue("custom: url emitted", json.contains("https://example.com/my-geoip.srs"))
         assertTrue("custom: stable tag emitted", json.contains("\"tag\": \"custom-0\""))
-        // Only the single real URL survives → custom-0 exists, custom-1 does not.
         assertTrue("custom: junk lines dropped", !json.contains("custom-1"))
     }
 
-    /**
-     * «DNS для WireGuard» decides where a WG endpoint's DESTINATION lookups go — and only
-     * a WG endpoint's, since the other protocols hand the proxy a hostname and resolve
-     * nothing locally. On by default: without it every site a WG user visits is queried
-     * from their own address through the direct resolver.
-     */
     @Test
     fun wireguardDnsStaysInTheTunnelUnlessAskedOtherwise() {
         val p = profile(
@@ -617,7 +652,6 @@ class SingBoxConfigTest {
             ),
         )
         val tunnelled = SingBoxConfig.buildJson(p, Settings())
-        // "any" is emitted nowhere else in the config, so its absence IS the assertion.
         assertTrue(
             "default: no blanket outbound rule sending lookups direct",
             !tunnelled.contains("\"any\""),
@@ -627,8 +661,6 @@ class SingBoxConfigTest {
         File(outDir, "wg-dns-direct.json").writeText(direct)
         assertTrue("opt-out: the reference client's outbound rule is emitted", direct.contains("\"any\""))
 
-        // Either way dns-remote must keep its own resolver — that is what stops the
-        // loopback, not this knob.
         listOf(tunnelled, direct).forEach {
             assertTrue("dns-remote keeps its resolver", jsonAfterTag(it, "dns-remote", window = 300).contains("dns-direct"))
         }
@@ -646,15 +678,6 @@ class SingBoxConfigTest {
             ),
         )
         val json = SingBoxConfig.buildJson(p, Settings())
-        // dns-direct is the bootstrap behind route.default_domain_resolver — dialed over
-        // the RAW physical network before any tunnel exists, which is exactly why it
-        // defaults to the Android platform resolver ("local") rather than a fixed public
-        // IP: a restrictive/"whitelist" mobile tariff blocks arbitrary destinations
-        // outright, but the carrier's own DNS service is what "local" asks for. This
-        // reverted a NekoBox-parity default (a DoH on AliDNS) after a real report showed
-        // it broke bootstrap resolution — hence no profile could connect — on exactly
-        // such a network. It emits no detour either way, so it is dialed outside the
-        // routing engine and cannot loop through a proxy that is not up yet.
         val dnsDirect = jsonAfterTag(json, "dns-direct")
         assertTrue("default: dns-direct is the platform resolver", dnsDirect.contains("\"type\": \"local\""))
         assertTrue("default: dns-direct has no detour", !dnsDirect.contains("\"detour\""))
@@ -670,11 +693,6 @@ class SingBoxConfigTest {
         assertTrue("default: cache file remains enabled", json.contains("\"cache_file\""))
     }
 
-    /**
-     * An explicit IP-literal bootstrap override (a user-typed value, or the legacy
-     * on-disk "1.1.1.1" before SettingsRepository's local-vs-1.1.1.1 migration runs)
-     * must still emit a plain udp server, not the local-resolver default.
-     */
     @Test
     fun explicitDirectDnsIpLiteralStaysUdp() {
         val p = profile(
@@ -693,25 +711,6 @@ class SingBoxConfigTest {
         assertTrue("explicit 1.1.1.1: no detour", !dnsDirect.contains("\"detour\""))
     }
 
-    /**
-     * A hostname-based direct resolver must be EMITTED, with the platform resolver
-     * (dns-local) wired in to resolve its host — the arrangement the reference client
-     * calls address_resolver. It used to be silently swapped for the system resolver,
-     * because the bootstrap slot could not resolve its own host and the resulting cycle
-     * would have stopped the whole config from starting: the user's chosen DoH was
-     * quietly never used.
-     */
-    /**
-     * dns-remote's own hostname must be resolvable, or NOTHING resolves.
-     *
-     * From a real diagnostics report: the tunnel was up on a WireGuard profile and every
-     * single lookup died with
-     *   `dns: lookup failed for dns.google: DNS query loopback in transport[dns-remote]`
-     * followed by `lookup <site>: lookup dns.google: ...` for every site. dns-remote is a
-     * DoH on a NAME, dialed through the proxy; resolving that name re-entered the DNS
-     * module, matched no rule, fell through to `final` — which is dns-remote — and the core
-     * aborted it as a loop. An explicit resolver on that server is what breaks the cycle.
-     */
     @Test
     fun remoteDnsResolvesItsOwnHostnameThroughTheDirectResolver() {
         val p = profile(
@@ -729,8 +728,6 @@ class SingBoxConfigTest {
         assertTrue("remote: routed through the proxy", remote.contains("\"detour\": \"proxy\""))
         assertTrue("remote: its own host resolves via dns-direct", remote.contains("\"server\": \"dns-direct\""))
 
-        // An IP-literal remote needs no resolver, and naming one it never consults would
-        // only be noise in the emitted config.
         val literal = SingBoxConfig.buildJson(p, Settings(remoteDns = "https://8.8.8.8/dns-query"))
         val literalRemote = jsonAfterTag(literal, "dns-remote", window = 300)
         assertTrue("literal remote: no resolver needed", !literalRemote.contains("\"domain_resolver\""))
@@ -756,12 +753,6 @@ class SingBoxConfigTest {
         assertTrue("hostname DoH: still no detour", !dnsDirect.contains("\"detour\""))
     }
 
-    /**
-     * A blank or scheme-only remote DNS must NOT emit {"type":"udp","server":""} —
-     * that makes sing-box reject the whole config and the tunnel never starts.
-     * dnsServer falls back to the system "local" resolver. Emitted to BOTH dirs so
-     * CI sing-box check + the smoke run prove the config still starts.
-     */
     @Test
     fun blankRemoteDnsFallsBackToLocal() {
         val p = profile(
@@ -790,7 +781,6 @@ class SingBoxConfigTest {
         ),
     )
 
-    /** A group with a WireGuard member must lower the TUN MTU to the WG MTU. */
     @Test
     fun mixedAutoWithWgLowersTunMtu() {
         val wg = profile(
@@ -808,31 +798,21 @@ class SingBoxConfigTest {
         assertTrue("mixed-wg: 1280 MTU present", json.contains("\"mtu\": 1280"))
     }
 
-    /**
-     * A small window of [json] right after `"tag": "<tag>"` — pretty-print
-     * indentation varies, so this checks nearby content instead of an exact
-     * hardcoded multi-line span. `localDnsServer`/`dnsServer` only ever emit a
-     * couple of sibling keys per server object, so 120 chars safely covers one
-     * object without spilling into the next.
-     */
     private fun jsonAfterTag(json: String, tag: String, window: Int = 120): String {
         val i = json.indexOf("\"tag\": \"$tag\"")
         assertTrue("tag \"$tag\" not found in json", i >= 0)
         return json.substring(i, minOf(json.length, i + window))
     }
 
-    /** Duplicate profile ids are deduped so node-<id> tags can't collide (sing-box rejects dup tags). */
     @Test
     fun duplicateProfileIdsDeduped() {
         val a = vlessP("A", "a.example.com")
         val b = profile("B", Outbound.Trojan(server = "b.example.com", serverPort = 443, password = "pw", tls = TlsSettings(enabled = true, serverName = "b.example.com")))
         val json = SingBoxConfig.buildJson(listOf(a, b, a.copy(name = "A-dup")), Settings())
         File(outDir, "dup-id.json").writeText(json)
-        // node-A appears exactly 3× (own outbound + urltest + selector), not 6× from the dup.
         assertTrue("dup-id: node-A must appear 3×", Regex("\"node-${a.id}\"").findAll(json).count() == 3)
     }
 
-    /** A trailing-slash DoH URL must not emit path:"/" (sing-box would use "/" instead of /dns-query). */
     @Test
     fun dohTrailingSlashPathDropped() {
         val json = SingBoxConfig.buildJson(vlessP("A", "a.example.com"), Settings(remoteDns = "https://dns.example/"))
@@ -840,7 +820,6 @@ class SingBoxConfigTest {
         assertTrue("doh: bare-slash path must not be emitted", !json.contains("\"path\": \"/\""))
     }
 
-    /** Hysteria2 with an obfs type but no password must omit the obfs block (no-password obfs is rejected). */
     @Test
     fun hysteria2ObfsTypeWithoutPasswordOmitsObfs() {
         val p = profile(
@@ -856,7 +835,6 @@ class SingBoxConfigTest {
         assertTrue("hy2: no obfs block without a password", !json.contains("\"obfs\""))
     }
 
-    /** REALITY must not be emitted on a QUIC outbound (the core rejects reality-over-QUIC). */
     @Test
     fun realityNotEmittedOnQuic() {
         val p = profile(
@@ -874,17 +852,6 @@ class SingBoxConfigTest {
         assertTrue("reality: must not appear on a QUIC outbound", !json.contains("\"reality\""))
     }
 
-    // ------------------------------------------------------- URL Test config ---
-
-    /**
-     * "URL Test" (see UrlTestPinger) needs a throwaway, headless config for exactly
-     * one outbound — no TUN, no other inbound. It gets its own emit here (not the
-     * shared [emit] helper, which asserts a "tun" inbound is present) but the SAME
-     * `sing-box check` schema validation AND `sing-box run` startup smoke test
-     * every other emitted config gets: written into both [outDir] (schema check)
-     * and [smokeDir] (a real `sing-box run` for a few seconds, checked for a FATAL
-     * error or panic) — see the CI workflow steps that walk both directories.
-     */
     private fun emitUrlTest(name: String, o: Outbound, settings: Settings = Settings()) {
         val json = SingBoxConfig.buildUrlTestJson(o, settings)
         File(outDir, "urltest-$name.json").writeText(json)
@@ -893,10 +860,6 @@ class SingBoxConfigTest {
         assertTrue("$name: missing proxy outbound", json.contains("\"tag\": \"proxy\""))
         assertTrue("$name: route.final must point at proxy", json.contains("\"final\": \"proxy\""))
         assertTrue("$name: must not reference dns-remote (bootstrap-only DNS)", !json.contains("dns-remote"))
-        // The probe runs while the tunnel is up, and this flag is what makes sing-box
-        // append the protect() Control to its sockets at all. Without it the probe dials
-        // the server from inside the tunnel it is measuring; that loop killed all traffic
-        // on every protocol once URL Test became the default ping.
         assertTrue(
             "$name: route.auto_detect_interface must be true, else the probe's sockets " +
                 "are never protected and loop back through the active tunnel",
@@ -940,6 +903,24 @@ class SingBoxConfigTest {
         assertThrows(IllegalArgumentException::class.java) {
             SingBoxConfig.buildUrlTestJson(wg, Settings())
         }
+    }
+
+    @Test
+    fun transferTestAddsOneLoopbackSocksInbound() {
+        val json = SingBoxConfig.buildUrlTestJson(
+            Outbound.Shadowsocks(server = "ss.example.com", serverPort = 8388, method = "aes-256-gcm", password = "x"),
+            Settings(),
+            socksPort = 39517,
+        )
+        File(outDir, "urltest-transfer.json").writeText(json)
+        File(smokeDir, "urltest-transfer.json").writeText(json)
+        assertTrue("one inbound expected", json.contains("\"inbounds\""))
+        assertTrue("SOCKS listener expected", json.contains("\"type\": \"socks\""))
+        assertTrue("must listen on loopback only", json.contains("\"listen\": \"127.0.0.1\""))
+        assertTrue(!json.contains("0.0.0.0"))
+        assertTrue(json.contains("\"listen_port\": 39517"))
+        assertTrue("route.final must point at proxy", json.contains("\"final\": \"proxy\""))
+        assertTrue(json.contains("\"auto_detect_interface\": true"))
     }
 
     @Test

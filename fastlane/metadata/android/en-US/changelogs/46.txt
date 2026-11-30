@@ -1,0 +1,19 @@
+"No VPN, via root" — Lean stops being a VPN: iptables redirects the traffic of the
+apps you choose, and no VPN icon, tun interface or VPN flag on the network is left
+behind. Needs root: Magisk, KernelSU or APatch.
+
+"Apps can see the VPN" — a screen that takes banking, payment and government apps
+out of the tunnel in one tap, and says plainly why a VPN cannot hide itself from
+the inside.
+
+"Only by rules" — the other way round: only what your own rule-sets match goes
+through the tunnel, everything else goes direct.
+
+A split-tunnel button on the home screen, search across the settings, a graph of
+the last minute of throughput, and the session uptime under the server name.
+
+Auto no longer connects to the first server in the list: the prediction on the
+home screen and the order the core receives now come from one and the same rule.
+
+Connecting and disconnecting no longer freeze the app, and the log shows how long
+both took and what the time went on.

@@ -29,46 +29,17 @@ data class PreparedAwgProfile(
     val tunSpec: AwgTunSpec,
 )
 
-/**
- * What a profile that names no keepalive gets, and why it is not left at zero.
- *
- * The core only starts a handshake by itself when a peer has a keepalive: bringing the
- * device up runs `if peer.persistentKeepaliveInterval > 0 { peer.SendKeepalive() }` and
- * nothing else. With zero, the very first initiation waits for the first packet an app
- * happens to push into the fresh tun, so «подключение» sat there doing nothing until
- * some process on the phone decided to talk, which is not the same thing as connecting.
- *
- * 25 s is the value wg-quick and Amnezia's own generator write into every client config,
- * and it is what keeps a NAT binding open so the server can reach us between transfers.
- * A profile that asks for its own interval keeps it.
- */
 private const val DEFAULT_KEEPALIVE_SECONDS = 25
 
-/** The range the platform will accept for a tun interface. */
 private const val MIN_TUNNEL_MTU = 1280
 private const val MAX_TUNNEL_MTU = 1500
 
-/**
- * What a tunnelled packet costs on the wire before any of its payload counts.
- *
- * An IPv6 outer header (40) + UDP (8) + WireGuard's transport header and tag (32). The
- * IPv6 figure rather than the IPv4 one because it is the larger of the two and the family
- * is not known until the endpoint resolves, being 20 bytes conservative costs nothing,
- * and being 20 bytes optimistic costs the packet.
- */
 private const val OUTER_OVERHEAD = 80
 
-/** Assumed path MTU. Ethernet everywhere that matters; mobile links are rarely larger. */
 private const val PATH_MTU = 1500
 
-/**
- * Below this a tunnel cannot carry IPv6 at all (RFC 8200 minimum link MTU), so it is the
- * floor whenever the profile routes any IPv6, and dropping under it there would break
- * more than it fixes.
- */
 private const val IPV6_MIN_MTU = 1280
 
-/** IPv4's own minimum reassembly buffer; the floor when no IPv6 is routed. */
 private const val IPV4_MIN_MTU = 576
 
 class AwgConfigAdapter : AwgProfileAdapter {
@@ -159,19 +130,6 @@ class AwgConfigAdapter : AwgProfileAdapter {
             prepared.preSharedKeyHex?.let { line("preshared_key", it) }
         }
 
-    /**
-     * The frame size the tun may hand the core, once the wire has taken its share.
-     *
-     * «WireGuard MTU» wins over the profile, exactly as it does for the sing-box WireGuard
-     * endpoint, which ignores the profile's value outright, one knob for one protocol.
-     *
-     * But the knob alone is not enough here, and that is what AmneziaWG adds over plain
-     * WireGuard: [AmneziaParams.s4] pads every transport packet. Those bytes ride outside
-     * the tun's MTU, so a tunnel set to a perfectly ordinary 1280 still puts
-     * 1280 + 80 + s4 on the wire. Once that passes the path MTU the full-size packets are
-     * gone while everything small still works, a tunnel that handshakes, moves a few
-     * kilobytes and then goes quiet. So the junk is subtracted rather than hoped about.
-     */
     private fun tunnelMtu(requested: Int, transportJunk: Int, routes: List<IpPrefix>): Int {
         val floor = if (routes.any { ':' in it.address }) IPV6_MIN_MTU else IPV4_MIN_MTU
         val budget = PATH_MTU - OUTER_OVERHEAD - transportJunk.coerceAtLeast(0)

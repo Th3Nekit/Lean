@@ -13,46 +13,25 @@ import com.th3web.lean.data.AppearanceRanges
 import com.th3web.lean.data.Settings
 import com.th3web.lean.data.mergeInto
 
-/**
- * Actually RUNS the theme spine, in every combination the tab can produce.
- *
- * Everything else about «Оформление» is checked by compiling it or by inspecting emitted
- * JSON — neither of which executes `leanPalette`, `leanTypography`, `LeanCorner.apply` or
- * the accent synthesis even once. Those run on the FIRST FRAME of the app, so anything
- * that throws in them is not a wrong colour, it is a launch crash for whoever had that
- * setting stored. With no device in the loop, this is the only thing standing between a
- * bad combination and a user finding it.
- *
- * The typography pass matters most: `TextUnit` arithmetic THROWS on `Unspecified`, and
- * most roles leave `letterSpacing` unset, so the `isSp` guard in `scaled()` is the only
- * reason scaling any of them works at all. A regression there breaks every text style in
- * the app at once.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class AppearanceSpineRobolectricTest {
-
     private fun spec(s: Settings, systemDark: Boolean = true) =
         s.appearanceSpec(systemDark = systemDark, nightNow = false, wallpaperSeed = null)
 
     @Test
-    fun `every built-in look resolves and applies without throwing`() {
+    fun everyBuiltinLookResolvesAndAppliesWithoutThrowing() {
         AppearancePresets.all.forEach { preset ->
             val settings = preset.profile.mergeInto(Settings())
             val resolved = spec(settings)
             val palette = leanPalette(resolved)
 
-            // The mode must survive resolution intact, or the window theme picked in
-            // MainActivity and the palette drawn by Compose disagree on the same launch.
             assertEquals(preset.name, resolved.light, palette.light)
             assertEquals(preset.name, resolved.amoled, palette.amoled)
             if (resolved.amoled && resolved.amoledDepth == "absolute") {
-                // The point of absolute AMOLED is unlit pixels; anything above zero is a
-                // grey the panel still has to light up.
                 assertEquals("${preset.name}: absolute AMOLED must be pure black", Color.Black, palette.background)
             }
 
-            // The whole chain a real launch performs.
             LeanAppearance.apply(resolved)
             leanShapes(resolved.corner)
             leanTypography(resolved)
@@ -60,7 +39,7 @@ class AppearanceSpineRobolectricTest {
     }
 
     @Test
-    fun `every theme mode and contrast step resolves`() {
+    fun everyThemeModeAndContrastStepResolves() {
         val modes = listOf("dark", "amoled", "light", "system")
         val depths = listOf("absolute", "soft")
         modes.forEach { mode ->
@@ -82,13 +61,8 @@ class AppearanceSpineRobolectricTest {
         }
     }
 
-    /**
-     * An arbitrary accent is synthesized by rotating a hand-built ladder through HSV, which
-     * is real arithmetic on real colours — including the degenerate ones a colour picker can
-     * hand it (pure black, pure white, fully saturated primaries).
-     */
     @Test
-    fun `arbitrary accent seeds synthesize a usable palette`() {
+    fun arbitraryAccentSeedsSynthesizeAUsablePalette() {
         val seeds = listOf(
             0xFF000000L, 0xFFFFFFFFL, 0xFFFF0000L, 0xFF00FF00L, 0xFF0000FFL,
             0xFF808080L, 0xFF1A1A1AL, 0xFFF3F4F7L, 0xFF7B2D8EL,
@@ -110,9 +84,6 @@ class AppearanceSpineRobolectricTest {
                         ),
                     )
                     val palette = leanPalette(resolved)
-                    // Text on the accent has to stay legible whatever the seed — that is the
-                    // entire reason the synthesis renormalises lightness instead of just
-                    // rotating hue.
                     assertTrue(
                         "seed=${seed.toString(16)} chroma=$chroma mode=$mode: accent and its ink collapsed",
                         palette.scheme.primary != palette.scheme.onPrimary,
@@ -123,9 +94,8 @@ class AppearanceSpineRobolectricTest {
         }
     }
 
-    /** Every font family, size step and weight delta, since one throw here kills all text. */
     @Test
-    fun `every typography combination builds`() {
+    fun everyTypographyCombinationBuilds() {
         val families = listOf("unbounded", "onest", "system", "mono")
         val scales = listOf(90, 95, 100, 110, 120)
         val weights = listOf(-100, 0, 100)
@@ -156,13 +126,8 @@ class AppearanceSpineRobolectricTest {
         }
     }
 
-    /**
-     * Every corner ladder, and that they are genuinely five DIFFERENT ladders in the order
-     * their names promise — a copy-paste that left two styles identical would look fine in
-     * review and do nothing on screen.
-     */
     @Test
-    fun `the five corner ladders apply and increase in roundness`() {
+    fun theFiveCornerLaddersApplyAndIncreaseInRoundness() {
         val radii = listOf("sharp", "crisp", "normal", "soft", "round").map { style ->
             LeanCorner.apply(style)
             leanShapes(style)
@@ -171,12 +136,11 @@ class AppearanceSpineRobolectricTest {
         radii.zipWithNext { (leftName, left), (rightName, right) ->
             assertTrue("$leftName must be sharper than $rightName ($left vs $right)", left < right)
         }
-        // Leave the tokens on the shipping ladder — they are global state.
         LeanCorner.apply("normal")
     }
 
     @Test
-    fun `extreme numeric knobs stay inside their ranges after resolution`() {
+    fun extremeNumericKnobsStayInsideTheirRangesAfterResolution() {
         val wild = Settings(
             contrastLevel = 99,
             accentChroma = -50,
@@ -187,8 +151,6 @@ class AppearanceSpineRobolectricTest {
             heroSize = 1_000,
         )
         val resolved = spec(wild)
-        // Contrast is the one that punishes a stray value: it reaches lerp() as a fraction,
-        // and lerp does not clamp — 99 would extrapolate past the target and out of gamut.
         assertTrue(resolved.contrastLevel in AppearanceRanges.CONTRAST_MIN..AppearanceRanges.CONTRAST_MAX)
         assertTrue(resolved.quickPeek in AppearanceRanges.QUICK_PEEK_MIN..AppearanceRanges.QUICK_PEEK_MAX)
         assertTrue("text scale snaps to a real step", resolved.textScale in AppearanceRanges.TEXT_SCALE_STEPS)

@@ -18,15 +18,6 @@ data class TrafficStats(
 data class OutboundNode(
     val tag: String,
     val type: String,
-    /**
-     * The node's delay as measured through the tunnel, or null when it has never been
-     * measured, which is the case for every node until a retest actually runs.
-     *
-     * Nullable. A non-null Int seeded at connect time makes an untested server
-     * arrive as 0, and the UI treats this value as the authoritative "does it really carry
-     * traffic" signal, so it would show a green ✓ "0 мс" for a server nobody probed.
-     * Absent has to be representable, or "unknown" and "instant" are the same number.
-     */
     val delayMs: Int?,
 )
 

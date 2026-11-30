@@ -94,9 +94,6 @@ fun AboutScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit = {}) {
                 .verticalScroll(rememberScrollState()),
         ) {
             Spacer(Modifier.height(8.dp))
-            // No `fontWeight` override anywhere on this screen: the parameter beats the
-            // style, so it would pin these lines while «Жирность» moved everything around
-            // them. headlineMedium and titleMedium are already the weights this screen wants.
             Text(
                 "Lean",
                 color = LeanColors.TextPrimary,
@@ -115,10 +112,6 @@ fun AboutScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit = {}) {
             )
 
             Spacer(Modifier.height(20.dp))
-            // The subscription offer, first thing under the title. Its own card
-            // rather than the shared promo banner: that one is gated by «Главный экран →
-            // Блоки», and this is the place a user goes to find out how to GET the service,
-            // it must not be something an appearance knob can switch off.
             SubscriptionCard()
 
             Spacer(Modifier.height(16.dp))
@@ -168,13 +161,6 @@ fun AboutScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit = {}) {
     }
 }
 
-/**
- * «Подписка Lean VPN», the one card on this screen that sells something.
- *
- * Carries the bot avatar so it reads as the same product as the promo banner elsewhere,
- * but shares no code with it: that component self-hides on the blocks bitmask, and this
- * card is the answer to "how do I get access", which nothing may hide.
- */
 @Composable
 private fun SubscriptionCard() {
     if (!BuildConfig.SHOWS_PROMO) return
@@ -183,8 +169,6 @@ private fun SubscriptionCard() {
         modifier = Modifier
             .fillMaxWidth()
             .leanGlass(MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow),
-        // Transparent: [leanGlass] paints the card and falls back to exactly this surface
-        // when «Стекло» is off, which is also the only way «Плотность стекла» reaches it.
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = MaterialTheme.shapes.large,
     ) {
@@ -241,7 +225,6 @@ private fun HwidCard() {
     val hwid = remember { HwId.get(context) }
     fun copyHwid() {
         clipboard.copy(hwid)
-        // Android 13+ shows its own copy confirmation; only toast below it.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context, tr("HWID скопирован"), Toast.LENGTH_SHORT).show()
         }
@@ -283,8 +266,6 @@ private fun ContactCard() {
         modifier = Modifier
             .fillMaxWidth()
             .leanGlass(MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow),
-        // Transparent: [leanGlass] paints the card and falls back to exactly this surface
-        // when «Стекло» is off, which is also the only way «Плотность стекла» reaches it.
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = MaterialTheme.shapes.large,
     ) {
@@ -347,8 +328,6 @@ private fun CreditCard(title: String, lines: List<String>) {
         modifier = Modifier
             .fillMaxWidth()
             .leanGlass(MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow),
-        // Transparent: [leanGlass] paints the card and falls back to exactly this surface
-        // when «Стекло» is off, which is also the only way «Плотность стекла» reaches it.
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = MaterialTheme.shapes.large,
     ) {

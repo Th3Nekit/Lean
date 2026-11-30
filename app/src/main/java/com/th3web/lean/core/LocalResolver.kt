@@ -22,16 +22,6 @@ import java.util.concurrent.atomic.AtomicReference
 import libcore.ExchangeContext
 import libcore.LocalDNSTransport
 
-/**
- * The system resolver, as the core calls it.
- *
- * Every method here is invoked by the Go core across JNI, on a thread the Go runtime
- * owns, and that is what shapes the error handling: an exception thrown out of one of
- * these lands at a JNI boundary that does not expect one, and ends as a process death
- * with no Java stack, the failure testers describe as «приложение просто пропадает».
- * Nothing may escape. Every path either reports an answer or reports a DNS failure code,
- * exactly once, and the once-only guards are what make a last-resort report safe.
- */
 class LocalResolver(private val underlyingNetwork: () -> Network?) : LocalDNSTransport {
     override fun raw(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
@@ -49,9 +39,6 @@ class LocalResolver(private val underlyingNetwork: () -> Network?) : LocalDNSTra
         try {
             exchangeOrThrow(ctx, message, reported)
         } catch (fatal: Throwable) {
-            // Not a shrug: rawQuery can reject the request outright (no permission, a
-            // resolver that is gone), and the alternative to answering "failure" here is
-            // taking the whole process down from a background thread.
             if (reported.compareAndSet(false, true)) {
                 runCatching { ctx.errorCode(RCODE_FAILURE) }
             }
@@ -103,8 +90,6 @@ class LocalResolver(private val underlyingNetwork: () -> Network?) : LocalDNSTra
     }
 
     override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
-        // one terminal guard for the whole call, created before anything can fail so the
-        // last-resort report below cannot answer a request that was already answered.
         val running = AtomicReference<Future<*>?>(null)
         val completion = DnsLookupCompletion { running.get()?.cancel(true) }
         try {

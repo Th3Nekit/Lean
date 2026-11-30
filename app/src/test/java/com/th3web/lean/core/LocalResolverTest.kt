@@ -7,7 +7,7 @@ import org.junit.Test
 
 class LocalResolverTest {
     @Test
-    fun `cancel interrupts lookup and suppresses a late native callback`() {
+    fun cancelInterruptsLookupAndSuppressesALateNativeCallback() {
         var interrupts = 0
         var reports = 0
         val completion = DnsLookupCompletion { interrupts++ }
@@ -22,7 +22,7 @@ class LocalResolverTest {
     }
 
     @Test
-    fun `completed lookup suppresses a late cancellation`() {
+    fun completedLookupSuppressesALateCancellation() {
         var interrupts = 0
         var reports = 0
         val completion = DnsLookupCompletion { interrupts++ }
@@ -34,14 +34,8 @@ class LocalResolverTest {
         assertEquals(0, interrupts)
     }
 
-    /**
-     * The resolver is called by the core across JNI, so nothing may escape it — an
-     * exception on that thread is a process death with no Java stack. The last-resort
-     * report added for that must go through the SAME guard as the normal path, or a
-     * failure thrown after a successful answer would answer the same request twice.
-     */
     @Test
-    fun `a last-resort failure cannot answer an already answered lookup`() {
+    fun aLastresortFailureCannotAnswerAnAlreadyAnsweredLookup() {
         var answers = 0
         var failures = 0
         val completion = DnsLookupCompletion { }

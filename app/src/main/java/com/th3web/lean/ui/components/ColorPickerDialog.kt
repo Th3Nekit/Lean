@@ -43,26 +43,6 @@ import com.th3web.lean.ui.theme.LeanType
 import com.th3web.lean.ui.tr
 import android.graphics.Color as AndroidColor
 
-/**
- * «Свой цвет», pick an accent seed by hue and saturation, with a hex field and the six
- * most recent picks.
- *
- * Two bars and no colour wheel because the seed only has two meaningful degrees of freedom:
- * `LeanAccents.fromSeed` rotates the hand-tuned Steel ladder onto the seed's HUE and scales
- * its saturation, then renormalises every stop back to Steel's own luminance. The seed's
- * brightness is never read. A wheel would offer a third axis that does nothing.
- *
- * The preview shows the synthesised accent, not the raw pick. «Приглушённость» caps chroma,
- * so a vivid pick lands visibly muted, showing the raw colour would promise something the
- * app will not draw.
- *
- * This is the one place in «Оформление» with a hand-written horizontal drag, and it lives
- * inside an [AlertDialog], outside the settings screen's scrolling column, so the classic
- * "horizontal drag inside a vertical scroll" conflict cannot arise.
- *
- * Nothing is written until «Применить»: [onConfirm] carries the chosen ARGB, [onDismiss]
- * throws the draft away.
- */
 @Composable
 fun ColorPickerDialog(
     initial: Long,
@@ -75,18 +55,10 @@ fun ColorPickerDialog(
     val start = remember(initial) { hsvOf(initial) }
     var hue by remember(initial) { mutableStateOf(start[0]) }
     var sat by remember(initial) { mutableStateOf(start[1]) }
-    // Held rather than edited: the bars own hue and saturation, and a pasted hex owns all
-    // three. Floored because a seed picked out of a near-black corner would make the bars
-    // and the swatch read as one flat dark smear.
     var bright by remember(initial) { mutableStateOf(start[2].coerceAtLeast(MinBrightness)) }
     val argb = argbOf(hue, sat, bright)
 
     var hex by remember(initial) { mutableStateOf(hex6(initial)) }
-    // Keyed on the resolved colour, not on the text: a half-typed "FF00" parses to nothing,
-    // leaves h/s/v alone, leaves [argb] alone, and so never re-runs this and never yanks
-    // the four characters back out from under the caret. Every path that really moves the
-    // colour (either bar, a recent swatch, a complete hex) does change [argb] and does
-    // rewrite the field, including when the brightness floor corrected the pick.
     LaunchedEffect(argb) { hex = hex6(argb) }
 
     val accent = remember(argb, chromaClamp) { LeanAccents.resolve(argb, chromaClamp) }
@@ -97,8 +69,6 @@ fun ColorPickerDialog(
         title = { Text(title) },
         text = {
             Column {
-                // What the app will actually paint: the resolved primary, its dim partner
-                // and the "in motion" tone, side by side.
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -190,25 +160,9 @@ fun ColorPickerDialog(
     )
 }
 
-/**
- * One draggable gradient rail.
- *
- * Both gesture detectors are needed and neither is redundant: [detectHorizontalDragGestures]
- * carries the drag, [detectTapGestures] makes a plain tap jump the marker. A drag consumes
- * its events after slop, which cancels the tap detector's own pending up, so a drag never
- * also fires a tap.
- *
- * The marker travels inset by half the rail's height at each end. The rail is clipped to a
- * stadium, so a marker centred at fraction 0 would be sliced in half; insetting both the
- * drawing and the hit mapping keeps the two in agreement.
- */
 @Composable
 private fun GradientBar(brush: Brush, fraction: Float, onFraction: (Float) -> Unit) {
     val clamped = fraction.coerceIn(0f, 1f)
-    // `pointerInput(Unit)` never restarts, restarting it would cancel a drag
-    // in progress on every recomposition, i.e. on every frame of that same drag. The price
-    // is that its block captures whatever lambda was current when it started, so the
-    // callback has to be routed through a state holder that stays put.
     val emit by rememberUpdatedState(onFraction)
     Box(
         Modifier
@@ -223,8 +177,6 @@ private fun GradientBar(brush: Brush, fraction: Float, onFraction: (Float) -> Un
                 val x = inset + clamped * (size.width - 2f * inset)
                 val center = Offset(x, size.height / 2f)
                 val r = size.height * MarkerRadiusRatio
-                // A white ring inside a black one reads on every hue the bar can show,
-                // including the pale end of the saturation rail.
                 drawCircle(Color.Black.copy(alpha = 0.55f), r + 1.dp.toPx(), center, style = Stroke(1.dp.toPx()))
                 drawCircle(Color.White, r, center, style = Stroke(2.dp.toPx()))
             }
@@ -250,7 +202,6 @@ private fun fractionAt(x: Float, width: Float, inset: Float): Float {
     return ((x - inset) / travel).coerceIn(0f, 1f)
 }
 
-/** Thirteen stops at 30° each, enough that the interpolation between them is invisible. */
 private val HueBrush: Brush = Brush.horizontalGradient(
     List(13) { i -> Color(AndroidColor.HSVToColor(floatArrayOf(i * 30f % 360f, BarSaturation, BarBrightness))) },
 )
@@ -262,7 +213,6 @@ private fun saturationBrush(hue: Float, bright: Float): Brush = Brush.horizontal
     ),
 )
 
-/** `android.graphics.Color.colorToHSV` is API 1, so the whole picker needs no version gate. */
 private fun hsvOf(argb: Long): FloatArray {
     val hsv = FloatArray(3)
     AndroidColor.colorToHSV((argb or 0xFF000000L).toInt(), hsv)
@@ -275,15 +225,11 @@ private fun argbOf(hue: Float, sat: Float, bright: Float): Long =
 
 private fun hex6(argb: Long): String = "%06X".format(argb and 0xFFFFFFL)
 
-/** Null for anything that is not exactly six hex digits: a half-typed code must not jump the bars. */
 private fun parseHex(text: String): Long? {
     if (text.length != 6) return null
     return text.toLongOrNull(16)?.or(0xFF000000L)
 }
 
-// The hue rail is drawn at a fixed, slightly toned saturation/brightness: tying it to the
-// current pick would fade the whole rail to gray at sat 0, exactly when the user needs to
-// see which hue they are on.
 private const val BarSaturation = 0.85f
 private const val BarBrightness = 0.95f
 private const val MinBrightness = 0.5f

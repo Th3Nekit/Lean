@@ -5,7 +5,6 @@ import org.junit.Test
 import com.th3web.lean.core.VpnState
 
 class ServiceStatePublisherTest {
-
     @Test
     fun staleGenerationCannotChangeStateNotificationOrForeground() {
         val target = FakeTarget()
@@ -93,12 +92,6 @@ class ServiceStatePublisherTest {
         assertEquals(1, target.operations.count { it == "groups:clear" })
     }
 
-    /**
-     * A failed connect publishes Error and then tears the service down; the teardown's
-     * own Stopped command must not repaint that Error away. The user's report was
-     * literally "ошибка появляется на миллисекунду и пропадает", which left no trace of
-     * what actually failed. A genuine new connect attempt does clear it.
-     */
     @Test
     fun publishedFailureSurvivesTheTeardownItTriggers() {
         val target = FakeTarget()

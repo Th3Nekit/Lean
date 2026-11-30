@@ -1,6 +1,9 @@
 package com.th3web.lean.ui.screen
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,12 +27,16 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.th3web.lean.ui.NewFeature
+import com.th3web.lean.ui.NewFeatures
 import com.th3web.lean.ui.Routes
 import com.th3web.lean.ui.tr
 import com.th3web.lean.ui.components.LeanBadge
 import com.th3web.lean.ui.components.LeanSectionLabel
+import com.th3web.lean.ui.components.NewTag
 import com.th3web.lean.ui.icons.LeanIcon
 import com.th3web.lean.ui.icons.LeanIconImage
 import com.th3web.lean.ui.theme.LeanColors
@@ -49,10 +56,23 @@ fun SettingsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
                         LeanIconImage(LeanIcon.Back, tint = LeanColors.TextPrimary, modifier = Modifier.size(22.dp))
                     }
                 },
-                // No `fontWeight` override: the parameter beats the style, so it would pin
-                // this line while «Жирность» moved everything around it. TopAppBar's own
-                // titleLarge is already the bold display face this asked for.
                 title = { Text(tr("Настройки")) },
+                actions = {
+                    IconButton(onClick = { onNavigate(Routes.SETTINGS_SEARCH) }) {
+                        Box {
+                            LeanIconImage(LeanIcon.Search, tint = LeanColors.TextSecondary, modifier = Modifier.size(20.dp))
+                            if (NewFeatures.isNew(NewFeature.SETTINGS_SEARCH)) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(LeanColors.Accent),
+                                )
+                            }
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = LeanColors.Background,
                     scrolledContainerColor = LeanColors.Surface,
@@ -70,20 +90,30 @@ fun SettingsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
             Spacer(Modifier.height(2.dp))
             LeanSectionLabel(tr("Разделы"))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                HubTile(LeanIcon.Palette, LeanColors.Accent, tr("Внешний вид"), tr("Образы · Цвет · Шрифты")) { onNavigate(Routes.HUB_APPEARANCE) }
-                HubTile(LeanIcon.Cable, LeanColors.Ember, tr("Соединение"), tr("Маршруты · Туннель · Защита")) { onNavigate(Routes.HUB_CONNECTION) }
+                HubTile(
+                    LeanIcon.Palette,
+                    LeanColors.Accent,
+                    tr("Внешний вид"),
+                    tr("Образы · Цвет · Шрифты"),
+                    isNew = NewFeatures.anyNew(NewFeature.SUBSCRIPTION_NOTES),
+                ) { onNavigate(Routes.HUB_APPEARANCE) }
+                HubTile(
+                    LeanIcon.Cable,
+                    LeanColors.Ember,
+                    tr("Соединение"),
+                    tr("Маршруты · Туннель · Защита"),
+                    isNew = NewFeatures.anyNew(
+                        NewFeature.ROUTING_MODE,
+                        NewFeature.VPN_VISIBILITY,
+                        NewFeature.ROOT_CAPTURE,
+                    ),
+                ) { onNavigate(Routes.HUB_CONNECTION) }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 HubTile(LeanIcon.Cloud, LeanColors.Blue, tr("Провайдер и пинг"), tr("Подписка · Пинг · TCP")) { onNavigate(Routes.HUB_PROVIDER) }
                 HubTile(LeanIcon.Info, LeanColors.EmberRed, tr("О Lean"), tr("Версия · Благодарности")) { onNavigate(Routes.HUB_ABOUT) }
             }
 
-            // A second tier, not a fifth hub. These four are the screens people come to
-            // Settings for, per-app routing before a banking app, DNS when something
-            // will not resolve, the log when support asks for it, the language once,
-            // and each of them was two taps deep inside a hub that is otherwise about
-            // something else. Shorter tiles, so the four above keep being the structure
-            // and these read as shortcuts into it rather than as more of the same.
             Spacer(Modifier.height(2.dp))
             LeanSectionLabel(tr("Быстрый доступ"))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -98,19 +128,12 @@ fun SettingsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
     }
 }
 
-/** The hairline «Контуры» is set to, or none when that width is zero. */
 @Composable
 private fun tileBorder(): BorderStroke? {
     val width = LeanMetrics.outlineWidth
     return if (width <= 0.dp) null else BorderStroke(width, LeanColors.Outline)
 }
 
-/**
- * A shortcut into one screen: badge, name, nothing else.
- *
- * Half the height of a [HubTile] and without a subtitle: the hubs are the
- * structure of this screen and have to stay the loudest thing on it.
- */
 @Composable
 private fun RowScope.QuickTile(icon: LeanIcon, accent: Color, title: String, onClick: () -> Unit) {
     Card(
@@ -139,24 +162,19 @@ private fun RowScope.QuickTile(icon: LeanIcon, accent: Color, title: String, onC
     }
 }
 
-/**
- * MD3 hub tile: a quiet surfaceContainer card, hue lives only in the badge
- * glyph tint (accent-budget contract); no colored washes or rims.
- */
 @Composable
-private fun RowScope.HubTile(icon: LeanIcon, accent: Color, title: String, subtitle: String, onClick: () -> Unit) {
+private fun RowScope.HubTile(
+    icon: LeanIcon,
+    accent: Color,
+    title: String,
+    subtitle: String,
+    isNew: Boolean = false,
+    onClick: () -> Unit,
+) {
     Card(
         onClick = onClick,
         shape = LeanCorner.TopBar,
-        // Transparent because [leanGlass] paints the tile, it falls back to exactly this
-        // fill when «Стекло» is off, so the default look is unchanged, and it is the one
-        // place «Плотность стекла» is honoured. Painting the container here instead left
-        // the four hub tiles opaque at every density, which is a knob whose own hint
-        // promises it works on any background.
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        // Rimmed like every other surface in the app. These four were the one place a
-        // panel floated with no edge at all, which on the true-black canvas left them
-        // reading as four holes rather than four cards.
         border = tileBorder(),
         modifier = Modifier
             .weight(1f)
@@ -167,7 +185,11 @@ private fun RowScope.HubTile(icon: LeanIcon, accent: Color, title: String, subti
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            LeanBadge(icon, accent, size = 42.dp)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                LeanBadge(icon, accent, size = 42.dp)
+                Spacer(Modifier.weight(1f))
+                if (isNew) NewTag()
+            }
             Column {
                 Text(title, color = LeanColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(3.dp))

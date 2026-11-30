@@ -14,18 +14,9 @@ import com.th3web.lean.data.model.AmneziaParams
 import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 
-/**
- * Coverage of ProfileRepository.reconcile() — the data-integrity merge on every
- * subscription refresh. reconcile is a pure List<Profile> -> List<Profile> function;
- * we only need a ProfileRepository instance to call it. Its ctor touches
- * Context.filesDir + StoreCodec, so we build it with a real Robolectric application
- * Context (Robolectric is already wired and green; Mockito is NOT on the test
- * classpath, so a mocked Context would not compile).
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ReconcileTest {
-
     private fun repo(): ProfileRepository =
         ProfileRepository(RuntimeEnvironment.getApplication())
 
@@ -36,7 +27,6 @@ class ReconcileTest {
 
     private fun vless(host: String) = Outbound.Vless(server = host, serverPort = 443, uuid = "u-$host")
 
-    /** Local AWG state must survive a refresh that re-emits the node with awg=null. */
     @Test fun refreshWithAwgNull_preservesLocalAwgAndFavoriteAndLatency() {
         val r = repo()
         val params = AmneziaParams(jc = 4, jmin = 8, jmax = 80, s1 = 15, s2 = 16, h1 = "1111111111")
@@ -64,7 +54,6 @@ class ReconcileTest {
         assertEquals("AmneziaWG", o.protocol)
     }
 
-    /** Regression guard: a normal refresh updates server fields but keeps id/favorite/latency. */
     @Test fun normalRefresh_updatesServerFields_keepsIdFavoriteLatency() {
         val r = repo()
         val old = listOf(

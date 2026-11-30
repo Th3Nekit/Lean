@@ -7,12 +7,6 @@ import javax.net.ssl.HttpsURLConnection
 
 internal class CrashHttpTransport(
     val endpoint: URL = URL(DEFAULT_ENDPOINT),
-    /**
-     * How the connection is opened, so a report can leave over the network under the
-     * tunnel. See [PhysicalNetwork]: a report is wanted precisely when the tunnel carries
-     * nothing, and opened the default way it went into that tunnel and timed out, the
-     * button looked broken exactly when it mattered.
-     */
     private val open: (URL) -> java.net.URLConnection = URL::openConnection,
 ) : CrashTransport {
     val followRedirects = false

@@ -13,6 +13,7 @@ internal object SettingsKeys {
     val SELECTED = stringPreferencesKey("selected_profile_id")
     val ROUTING = stringPreferencesKey("routing_mode")
     val BYPASS_LAN = booleanPreferencesKey("bypass_lan")
+    val PROXY_IP_ADDRESSES = stringPreferencesKey("proxy_ip_addresses")
     val SERVICE_MODE = stringPreferencesKey("service_mode")
     val PROXY_PORT = intPreferencesKey("proxy_port")
     val PROXY_ALLOW_LAN = booleanPreferencesKey("proxy_allow_lan")
@@ -26,6 +27,10 @@ internal object SettingsKeys {
     val DNS_ROUTING = booleanPreferencesKey("dns_routing")
     val FAKE_DNS = booleanPreferencesKey("fake_dns")
     val RESET_CONNECTIONS_ON_NETWORK_CHANGE = booleanPreferencesKey("reset_connections_on_network_change")
+    val NETWORK_RULES = booleanPreferencesKey("network_rules")
+    val TRAVEL_MODE = booleanPreferencesKey("travel_mode")
+    val WIFI_PROFILE_ID = stringPreferencesKey("wifi_profile_id")
+    val MOBILE_PROFILE_ID = stringPreferencesKey("mobile_profile_id")
     val ALLOW_INSECURE = booleanPreferencesKey("allow_insecure")
     val REMOTE_DNS = stringPreferencesKey("remote_dns")
     val DIRECT_DNS = stringPreferencesKey("direct_dns")
@@ -34,6 +39,9 @@ internal object SettingsKeys {
     val LANGUAGE = stringPreferencesKey("language")
     val PERAPP_MODE = stringPreferencesKey("perapp_mode")
     val PERAPP_PKGS = stringSetPreferencesKey("perapp_packages")
+    val PERAPP_RESUME = stringPreferencesKey("per_app_resume")
+    val SUBSCRIPTION_NOTES = booleanPreferencesKey("subscription_notes")
+    val ROOT_REDIRECT = booleanPreferencesKey("root_redirect")
     val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
     val AUTO_FAILOVER = booleanPreferencesKey("auto_failover")
     val LOG_LEVEL = stringPreferencesKey("log_level")
@@ -68,18 +76,6 @@ internal object SettingsKeys {
     val CUSTOM_RULE_SETS = stringSetPreferencesKey("custom_rule_sets")
     val CUSTOM_RULE_SETS_STR = stringPreferencesKey("custom_rule_sets_v2")
 
-    // ---- «Оформление» ----
-    //
-    // A key's name and its TYPE are both permanent once shipped. `p[key]` casts, and a
-    // ClassCastException raised inside the repository's `.map {}` is not an IOException,
-    // so the `.catch` there rethrows, the Eagerly-started stateIn never restarts its
-    // completed upstream, and settings stay unreadable for the rest of the process. The
-    // only survivable fix is a second key of the new type read alongside the old one,
-    // which is what the CUSTOM_RULE_SETS/CUSTOM_RULE_SETS_STR pair is.
-    //
-    // Every scalar here is an Int (percent or step), never a Float: the appearance spec
-    // is compared structurally to suppress recomposition, and integers make that
-    // comparison exact instead of nearly-exact.
     val APPEARANCE_PREVIEW = booleanPreferencesKey("appearance_preview")
     val APPEARANCE_PRESET = stringPreferencesKey("appearance_preset")
     val CUSTOM_PRESETS = stringPreferencesKey("custom_presets_json")
@@ -145,7 +141,6 @@ internal object SettingsKeys {
     val SYSBAR_INK = stringPreferencesKey("sysbar_ink")
     val SPLASH_THEME = booleanPreferencesKey("splash_theme")
 
-    /** See Settings.wgDnsThroughTunnel. */
     val WG_DNS_TUNNEL = booleanPreferencesKey("wg_dns_through_tunnel")
 }
 
@@ -199,23 +194,9 @@ object SettingsMigration : DataMigration<Preferences> {
 
     override suspend fun cleanUp() = Unit
 
-    /** The NekoBox-derived values that v1 wrote verbatim into every install. */
     private const val NEKO_DIRECT_DNS = "https://223.5.5.5/dns-query"
     private const val NEKO_SERVER_DOMAIN_STRATEGY = "prefer_ipv4"
 
-    /**
-     * v1 persisted NekoBox's own defaults, so changing the constants alone does not reach
-     * anyone who already launched that build: the stored value wins. This step swapped
-     * both to conservative values while the bootstrap slot still had to be self-dialable
-     * (a hostname resolver there was a cycle the core refused to start).
-     *
-     * Superseded by [migrateToVersion3], which hands them back to NekoBox's values now
-     * that `dns-local` resolves hostname resolvers. Kept so the 1→2→3 chain replays in
-     * order; for an install coming all the way from v1 the two steps cancel out.
-     *
-     * Only the exact NekoBox value is replaced, so anything the user picked themselves
-     * (a custom IP, their own DoH, an explicit strategy) is preserved.
-     */
     private fun migrateToVersion2(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         if (preferences[SettingsKeys.DIRECT_DNS] == NEKO_DIRECT_DNS) {
             preferences[SettingsKeys.DIRECT_DNS] = SettingsDefaults.DIRECT_DNS
@@ -225,116 +206,45 @@ object SettingsMigration : DataMigration<Preferences> {
         }
     }
 
-    /** What v2 shipped as the direct resolver, and what v3 hands back to NekoBox's own. */
     private const val V2_DIRECT_DNS = "local"
 
-    /**
-     * Owner's call: align the base configuration with the reference client (NekoBox). As
-     * with v2, only the value the previous build shipped is rewritten, a resolver the
-     * user picked in Настройки is left untouched.
-     *
-     * SingBoxConfig no longer needs the bootstrap slot to be self-dialable: hostname
-     * resolvers now get a `domain_resolver` pointing at the platform resolver
-     * (`dns-local`), the same arrangement NekoBox uses, so this value cannot cycle.
-     *
-     * ip_strategy is not touched. It is the user's «Тип IP» preference for
-     * resolving domains inside the tunnel, where "auto" (A-only while the TUN is v4-only)
-     * is the correct default; NekoBox's prefer_ipv4 belongs to the separate
-     * server-dialing axis, which has no stored setting of its own.
-     */
     private fun migrateToVersion3(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         if (preferences[SettingsKeys.DIRECT_DNS] == V2_DIRECT_DNS) {
             preferences[SettingsKeys.DIRECT_DNS] = SettingsDefaults.DIRECT_DNS
         }
     }
 
-    /** What v3 shipped as the direct resolver, for parity with the reference client. */
     private const val V3_DIRECT_DNS = "https://223.5.5.5/dns-query"
 
-    /**
-     * Reverts v3's bootstrap resolver, whose trade-off is not cosmetic: `dns-direct` is
-     * dialed over
-     * the RAW physical network before any tunnel exists, and on a restrictive/"whitelist"
-     * mobile tariff, common in RU, where only specific destinations are reachable and
-     * everything else is blocked until a VPN is up, a bootstrap query to an arbitrary
-     * Chinese IP is exactly the traffic such a network drops. With the bootstrap resolver
-     * unreachable the server's own hostname never resolves, `route.default_domain_resolver`
-     * never completes, and no profile can connect on that network at all, the one thing
-     * these tariffs need a VPN for is the one thing v3 had just broken.
-     *
-     * Same discipline as v2/v3: only the exact value v3 shipped is rewritten, so a resolver
-     * the user picked themselves is untouched.
-     */
     private fun migrateToVersion4(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         if (preferences[SettingsKeys.DIRECT_DNS] == V3_DIRECT_DNS) {
             preferences[SettingsKeys.DIRECT_DNS] = SettingsDefaults.DIRECT_DNS
         }
     }
 
-    /** The unused Cloudflare captive-portal URL v1-v4 shipped as the dormant GET/HEAD
-     * fallback target (per-server ping defaulted to TCP back then, v6 moves that). */
     private const val V4_PING_URL = "http://cp.cloudflare.com/"
 
-    /**
-     * Moves the shared GET/HEAD + «Проверить соединение» target to a purpose-built
-     * connectivity-check endpoint (GrapheneOS's own generate_204) instead of Cloudflare's
-     * plain-HTTP captive-portal URL. Only the URL, the protocol default moved separately
-     * in v6. Same discipline as v2-v4: only the exact value v1-v4 shipped is rewritten,
-     * so a URL the user picked in Настройки is untouched.
-     */
     private fun migrateToVersion5(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         if (preferences[SettingsKeys.PING_URL] == V4_PING_URL) {
             preferences[SettingsKeys.PING_URL] = SettingsDefaults.TEST_URL
         }
     }
 
-    /** The per-server ping protocol every build up to v5 shipped: a bare TCP connect. */
     private const val V5_PING_PROTOCOL = "TCP"
 
-    /** The core log level every build up to v6 shipped: sing-box's own chatty default. */
     private const val V6_LOG_LEVEL = "info"
 
-    /**
-     * Owner's call: default per-server ping to «URL Test», the real protocol-level
-     * measurement through a throwaway core instance (see [SettingsDefaults.PING_PROTOCOL]
-     * for why, and [com.th3web.lean.core.UrlTestPinger] for how), instead of a bare TCP
-     * connect, which can only prove a port answers a SYN.
-     *
-     * Same discipline as v2-v5: only the exact value every previous build shipped ("TCP")
-     * is rewritten, so ICMP/GET/HEAD, or TCP itself if the user picked it
-     * from the protocol row, survive untouched. A user who chose TCP while it was
-     * already the default is indistinguishable from one who never touched it, and moving
-     * such a user is what a default-change migration is for.
-     */
     private fun migrateToVersion6(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         if (preferences[SettingsKeys.PING_PROTOCOL] == V5_PING_PROTOCOL) {
             preferences[SettingsKeys.PING_PROTOCOL] = SettingsDefaults.PING_PROTOCOL
         }
     }
 
-    /**
-     * The local proxy listener gained settings of its own.
-     *
-     * `service_mode` already existed and already defaulted to "vpn": it was written on
-     * every install and read by nothing. Giving it a second and third value ("proxy",
-     * "vpn_proxy") is what turns it on, and these two are the knobs that mode needs.
-     * Existing installs keep the TUN they have; only the new keys are seeded.
-     */
     private fun migrateToVersion8(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         preferences.putIfMissing(SettingsKeys.PROXY_PORT, SettingsDefaults.PROXY_PORT)
         preferences.putIfMissing(SettingsKeys.PROXY_ALLOW_LAN, SettingsDefaults.PROXY_ALLOW_LAN)
     }
 
-    /**
-     * Moves the core log level off "info", which was the default up to schema 6 and is
-     * a performance problem rather than a preference: at info the core narrates every
-     * connection, and on a busy app that write load eventually stalls the tunnel while
-     * it still reports «подключено» (see SettingsDefaults.LOG_LEVEL).
-     *
-     * Only the old default is rewritten; debug, trace and error are deliberate choices
-     * and survive. A user who wants info can set it again in «Лаборатория», and schema 7
-     * will not undo it twice.
-     */
     private fun migrateToVersion7(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         if (preferences[SettingsKeys.LOG_LEVEL] == V6_LOG_LEVEL) {
             preferences[SettingsKeys.LOG_LEVEL] = SettingsDefaults.LOG_LEVEL
@@ -355,6 +265,10 @@ object SettingsMigration : DataMigration<Preferences> {
         preferences.putIfMissing(SettingsKeys.DNS_ROUTING, SettingsDefaults.DNS_ROUTING)
         preferences.putIfMissing(SettingsKeys.FAKE_DNS, SettingsDefaults.FAKE_DNS)
         preferences.putIfMissing(SettingsKeys.RESET_CONNECTIONS_ON_NETWORK_CHANGE, SettingsDefaults.RESET_CONNECTIONS_ON_NETWORK_CHANGE)
+        preferences.putIfMissing(SettingsKeys.NETWORK_RULES, SettingsDefaults.NETWORK_RULES)
+        preferences.putIfMissing(SettingsKeys.TRAVEL_MODE, SettingsDefaults.TRAVEL_MODE)
+        preferences.putIfMissing(SettingsKeys.WIFI_PROFILE_ID, SettingsDefaults.WIFI_PROFILE_ID)
+        preferences.putIfMissing(SettingsKeys.MOBILE_PROFILE_ID, SettingsDefaults.MOBILE_PROFILE_ID)
         preferences.putIfMissing(SettingsKeys.ALLOW_INSECURE, SettingsDefaults.ALLOW_INSECURE)
         preferences.putIfMissing(SettingsKeys.REMOTE_DNS, SettingsDefaults.REMOTE_DNS)
         preferences.putIfMissing(SettingsKeys.DIRECT_DNS, SettingsDefaults.DIRECT_DNS)
@@ -363,6 +277,9 @@ object SettingsMigration : DataMigration<Preferences> {
         preferences.putIfMissing(SettingsKeys.LANGUAGE, "system")
         preferences.putIfMissing(SettingsKeys.PERAPP_MODE, PerAppMode.OFF.name)
         preferences.putIfMissing(SettingsKeys.PERAPP_PKGS, emptySet())
+        preferences.putIfMissing(SettingsKeys.PERAPP_RESUME, PerAppMode.EXCLUDE.name)
+        preferences.putIfMissing(SettingsKeys.SUBSCRIPTION_NOTES, SettingsDefaults.SUBSCRIPTION_NOTES)
+        preferences.putIfMissing(SettingsKeys.ROOT_REDIRECT, SettingsDefaults.ROOT_REDIRECT)
         preferences.putIfMissing(SettingsKeys.AUTO_CONNECT, false)
         preferences.putIfMissing(SettingsKeys.LOG_LEVEL, "info")
         preferences.putIfMissing(SettingsKeys.KILL_SWITCH, false)
@@ -371,22 +288,6 @@ object SettingsMigration : DataMigration<Preferences> {
         preferences.putIfMissing(SettingsKeys.MUX, false)
         preferences.putIfMissing(SettingsKeys.FRAGMENT, false)
         preferences.putIfMissing(SettingsKeys.AUTO_UPDATE, false)
-        // CHECK_APP_UPDATES is not seeded either, for the same reason as SEND_HWID below:
-        // a fresh install runs this step, and a materialised `true` overrode the
-        // per-flavour default (BuildConfig.UPDATE_CHECK_DEFAULT), so the F-Droid build
-        // would still have called GitHub on its first launch.
-        // SEND_HWID is deliberately NOT seeded here.
-        //
-        // A fresh install starts at schema 0, so it runs this step, and the `true` that
-        // used to be here materialised the key before the user had seen a single screen.
-        // The repository's own default is `?: false` (opt-in, see commit "Не отправлять
-        // HWID без согласия"), but a stored value wins over it, so the whole opt-in was
-        // undone by its own migration: a new install measured as send_hwid = true, the
-        // Settings switch read checked, and the notice offering to turn HWID on never
-        // appeared, because ServersScreen only renders it while the setting is off.
-        //
-        // Leaving the key absent is what makes "no answer yet" distinguishable from
-        // "the user said yes", which is the only state an opt-in can start in.
         preferences.putIfMissing(SettingsKeys.PING_PROTOCOL, SettingsDefaults.PING_PROTOCOL)
         preferences.putIfMissing(SettingsKeys.PING_URL, SettingsDefaults.TEST_URL)
         preferences.putIfMissing(SettingsKeys.PING_TIMEOUT, SettingsDefaults.PROFILE_TEST_TIMEOUT_MS)
@@ -404,11 +305,6 @@ object SettingsMigration : DataMigration<Preferences> {
         preferences.putIfMissing(SettingsKeys.UTLS_FP, "chrome")
         preferences.putIfMissing(SettingsKeys.SNI_OVERRIDE, "")
         preferences.putIfMissing(SettingsKeys.RU_DIRECT, false)
-        // Appearance keys, parity only, never correctness. Nothing reads a materialised
-        // default: the repository resolves every one of these through `?:` / a
-        // normalising `when`, so an install that never runs this step behaves
-        // identically. They are listed so this step keeps describing the full key set,
-        // which is what makes a missing key visible in review.
         preferences.putIfMissing(SettingsKeys.APPEARANCE_PREVIEW, true)
         preferences.putIfMissing(SettingsKeys.APPEARANCE_PRESET, "custom")
         preferences.putIfMissing(SettingsKeys.CUSTOM_PRESETS, "")
@@ -474,7 +370,6 @@ object SettingsMigration : DataMigration<Preferences> {
         preferences.putIfMissing(SettingsKeys.SYSBAR_INK, "auto")
         preferences.putIfMissing(SettingsKeys.SPLASH_THEME, true)
         preferences.putIfMissing(SettingsKeys.WG_DNS_TUNNEL, true)
-        // Keep v2 absent while legacy data exists so the repository fallback remains visible.
         if (!preferences.contains(SettingsKeys.CUSTOM_RULE_SETS)) {
             preferences.putIfMissing(SettingsKeys.CUSTOM_RULE_SETS_STR, "")
         }

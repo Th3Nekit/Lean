@@ -8,7 +8,7 @@ import org.junit.Test
 
 class GenerationGuardedAwgPublisherTest {
     @Test
-    fun `stale rollback cannot overwrite direct selected profile write for next generation`() =
+    fun staleRollbackCannotOverwriteDirectSelectedProfileWriteForNextGeneration() =
         runBlocking {
         var currentGeneration = 1L
         var selectedProfileId: String? = "previous"

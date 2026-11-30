@@ -2,11 +2,6 @@ package com.th3web.lean.ui
 
 import java.util.Locale
 
-/**
- * Human-readable byte size, base-1024: "12.4 GB", "830 MB", "512 KB", "64 B".
- * One decimal at GB and above, integer below. Unit suffixes are intentionally
- * untranslated (they are universal). Negative input is clamped to 0.
- */
 fun formatBytes(bytes: Long): String {
     val b = bytes.coerceAtLeast(0L)
     val kb = 1024.0

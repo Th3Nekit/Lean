@@ -12,7 +12,7 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class CoreManagerServiceCommandTest {
     @Test
-    fun `background disconnect rejection does not escape the process`() {
+    fun backgroundDisconnectRejectionDoesNotEscapeTheProcess() {
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun startService(service: Intent): ComponentName? {
                 throw IllegalStateException("background stop blocked")

@@ -7,16 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TunSpecParserTest {
-    /**
-     * The core serialises absent address lists as JSON null — `Inet6Address` whenever
-     * IPv6 is off, which is the default. kotlinx.serialization's JsonNull is itself a
-     * JsonPrimitive whose content is the string "null", so those fields used to parse as
-     * a literal address "null" and throw `Invalid CIDR: null` out of the OpenTun
-     * callback. The core then failed at "configure tun interface" and NOTHING could
-     * connect, on any config. Nulls must read as absent.
-     */
     @Test
-    fun `json nulls are treated as absent, not as the string null`() {
+    fun jsonNullsAreTreatedAsAbsentNotAsTheStringNull() {
         val spec = TunSpecParser.parse(
             """
             {
@@ -39,12 +31,11 @@ class TunSpecParserTest {
         assertTrue(spec.ipv4RouteExcludes.isEmpty())
         assertEquals(listOf(IpPrefix("0.0.0.0", 0)), spec.ipv4Routes)
         assertEquals("172.19.0.1", spec.ipv4Addresses.single().address)
-        // A null "server" must fall through to "host" rather than becoming "null".
         assertEquals("127.0.0.1", spec.httpProxy?.host)
     }
 
     @Test
-    fun `parses canonical Go JSON and derives ipv4 peer and dns`() {
+    fun parsesCanonicalGoJSONAndDerivesIpv4PeerAndDns() {
         val spec = TunSpecParser.parse(
             """
             {
@@ -76,7 +67,7 @@ class TunSpecParserTest {
     }
 
     @Test
-    fun `lower-case proxy wrapper is optional and disabled proxy is ignored`() {
+    fun lowercaseProxyWrapperIsOptionalAndDisabledProxyIsIgnored() {
         val canonical = """{"MTU":1500,"Inet4Address":["172.19.0.1/30"],"AutoRoute":false}"""
 
         assertNull(TunSpecParser.parse(canonical, null).httpProxy)
@@ -89,7 +80,7 @@ class TunSpecParserTest {
     }
 
     @Test
-    fun `explicit routes are preserved when auto route is disabled`() {
+    fun explicitRoutesArePreservedWhenAutoRouteIsDisabled() {
         val spec = TunSpecParser.parse(
             """
             {
@@ -108,7 +99,7 @@ class TunSpecParserTest {
     }
 
     @Test
-    fun `rejects invalid cidr and ipv4 slash 32`() {
+    fun rejectsInvalidCidrAndIpv4Slash32() {
         assertFails("CIDR") {
             TunSpecParser.parse("""{"MTU":1500,"Inet4Address":["not-a-cidr"],"AutoRoute":true}""")
         }

@@ -55,18 +55,6 @@ internal object CrashCodec {
         allowStructuredMapKeys = false
     }
 
-    /**
-     * A report that does not fit is not a report.
-     *
-     * The size limit is counted in bytes while every budget upstream of it is counted in
-     * characters, and the two are not the same number: the app's own log lines are
-     * Russian, so a line inside its character budget can be twice its length in the
-     * request. Rather than let that throw, losing the entire report, which is the one
-     * outcome worth avoiding, shed log lines until it fits.
-     *
-     * From the middle, because both ends are load-bearing: a native fault dump keeps its
-     * head (the fault itself), an ordinary log keeps its tail (what happened last).
-     */
     fun encodePayload(payload: CrashPayload): ByteArray {
         requireValid(payload)
         var current = payload

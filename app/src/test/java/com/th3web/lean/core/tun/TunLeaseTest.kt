@@ -7,7 +7,7 @@ import org.junit.Test
 
 class TunLeaseTest {
     @Test
-    fun `borrow keeps Java ownership and close is idempotent`() {
+    fun borrowKeepsJavaOwnershipAndCloseIsIdempotent() {
         val handle = FakeHandle(42)
         val lease = TunLease(handle)
 
@@ -21,7 +21,7 @@ class TunLeaseTest {
     }
 
     @Test
-    fun `detach transfers ownership exactly once`() {
+    fun detachTransfersOwnershipExactlyOnce() {
         val handle = FakeHandle(73)
         val lease = TunLease(handle)
 
@@ -34,7 +34,7 @@ class TunLeaseTest {
     }
 
     @Test
-    fun `borrow after close fails`() {
+    fun borrowAfterCloseFails() {
         val lease = TunLease(FakeHandle(9))
         lease.close()
         assertFails { lease.borrowFd() }

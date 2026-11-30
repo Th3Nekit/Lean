@@ -13,7 +13,7 @@ import org.junit.Test
 
 class AwgEndpointResolverTest {
     @Test
-    fun `uses selected network and formats ipv4 and ipv6`() = runBlocking {
+    fun usesSelectedNetworkAndFormatsIpv4AndIpv6() = runBlocking {
         val selected = Any()
         var used: Any? = null
         val ipv4 = SelectedNetworkEndpointResolver(
@@ -40,7 +40,7 @@ class AwgEndpointResolverTest {
     }
 
     @Test
-    fun `rejects input timeout no result and lookup failure with stable errors`() = runBlocking {
+    fun rejectsInputTimeoutNoResultAndLookupFailureWithStableErrors() = runBlocking {
         val resolver = SelectedNetworkEndpointResolver(
             networkProvider = { Any() },
             lookup = { _, _ -> emptyList() },
@@ -67,7 +67,7 @@ class AwgEndpointResolverTest {
     }
 
     @Test
-    fun `caller cancellation is never translated into a resolver error`() {
+    fun callerCancellationIsNeverTranslatedIntoAResolverError() {
         val error = runCatching {
             runBlocking {
                 coroutineScope {

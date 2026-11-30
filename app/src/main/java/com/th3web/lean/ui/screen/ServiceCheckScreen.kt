@@ -55,19 +55,6 @@ import com.th3web.lean.ui.theme.leanBackground
 import com.th3web.lean.ui.theme.rememberTapHaptic
 import com.th3web.lean.ui.tr
 
-/**
- * «Что работает сейчас»: the ten services people actually open, checked both through the
- * tunnel and past it, with the difference stated.
- *
- * The screen replaces the ritual of opening five apps in turn to find out whether the VPN
- * is helping. Each row says one of five things, and the useful ones are the two that
- * assign blame: «только через VPN» (the provider blocks it, the tunnel is earning its
- * keep) and «ломается в туннеле» (the exit is the problem, switch servers). See
- * [ServiceCheck] for how a verdict is reached.
- *
- * The check starts by itself on first open: the user came here for an answer, and making
- * them press a button to get one would be the screen asking a question back.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServiceCheckScreen(
@@ -130,21 +117,12 @@ fun ServiceCheckScreen(
                 )
             }
             item(key = "why") {
-                // The natural next question when a row says something is blocked: what
-                // exactly is the provider doing, and what setting answers it.
                 DiagnosticsRow(onClick = onOpenDiagnostics)
             }
         }
     }
 }
 
-/**
- * The headline, which is the only part most people will read.
- *
- * Phrased as a count rather than a percentage: "8 из 10" is a fact about this list, while
- * "80 %" invites a precision the list does not have. The two assignment lines appear only
- * when they have something to say.
- */
 @Composable
 private fun SummaryCard(
     summary: ServiceCheckViewModel.Summary,
@@ -183,15 +161,6 @@ private fun SummaryCard(
     }
 }
 
-/**
- * One service.
- *
- * While a row waits it shows a breathing dot rather than a spinner: ten spinners at once
- * is a screen full of motion, while a slow pulse on each row reads as "these are being
- * worked on" without competing for attention. The pulse exists only while the row waits,
- * so nothing animates once the list is settled (an infinite transition costs a frame
- * callback for as long as it is composed, which is the house rule in [LeanMotion]).
- */
 @Composable
 private fun ServiceRow(name: String, status: ServiceCheck.Status?, waiting: Boolean) {
     val verdict = status?.verdict
@@ -231,9 +200,6 @@ private fun ServiceRow(name: String, status: ServiceCheck.Status?, waiting: Bool
 
 @Composable
 private fun StatusDot(color: Color, pulsing: Boolean) {
-    // The pulse exists only while the row waits: an infinite transition requests a frame
-    // for as long as it is composed, so it must not outlive the thing it describes (the
-    // house idiom, see LeanMotion.loop).
     val alpha = if (pulsing && LeanMotion.enabled) {
         val transition = rememberInfiniteTransition(label = "service-pulse")
         val value by transition.animateFloat(
@@ -249,7 +215,6 @@ private fun StatusDot(color: Color, pulsing: Boolean) {
     Box(Modifier.size(10.dp).alpha(alpha).clip(CircleShape).background(color))
 }
 
-/** The way on to «Почему не работает», phrased as the question the list provokes. */
 @Composable
 private fun DiagnosticsRow(onClick: () -> Unit) {
     Surface(
@@ -309,5 +274,4 @@ private fun verdictText(verdict: ServiceCheck.Verdict?, waiting: Boolean): Strin
     else -> tr("недоступно")
 }
 
-/** The same strong ease-out the speed screen uses; see the note there. */
 private val EaseOutStrongServices = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)

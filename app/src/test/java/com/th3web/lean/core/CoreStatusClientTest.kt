@@ -17,7 +17,7 @@ import com.th3web.lean.data.model.Profile
 
 class CoreStatusClientTest {
     @Test
-    fun `failure tail keeps only newest sanitized native lines`() {
+    fun failureTailKeepsOnlyNewestSanitizedNativeLines() {
         val file = Files.createTempFile("lean-native-log", ".log").toFile()
         file.writeText(
             (0..9).joinToString("\n") { "$it token=secret-$it" },
@@ -29,7 +29,7 @@ class CoreStatusClientTest {
     }
 
     @Test
-    fun `native log sanitizer removes credentials from structured and query values`() {
+    fun nativeLogSanitizerRemovesCredentialsFromStructuredAndQueryValues() {
         val cases = listOf(
             """private_key="private-value", peer=public""",
             "preshared-key=psk-value peer=public",
@@ -56,7 +56,7 @@ class CoreStatusClientTest {
     }
 
     @Test
-    fun `native log sanitizer removes authentication headers and cookies`() {
+    fun nativeLogSanitizerRemovesAuthenticationHeadersAndCookies() {
         listOf(
             "Authorization: Bearer bearer-value",
             "Proxy-Authorization: Basic proxy-value",
@@ -71,7 +71,7 @@ class CoreStatusClientTest {
     }
 
     @Test
-    fun `native log sanitizer removes share links and generic uri user info`() {
+    fun nativeLogSanitizerRemovesShareLinksAndGenericUriUserInfo() {
         val share = CoreStatusLogSanitizer.sanitize(
             "dial failed vless://user-secret@example.com:443?security=tls#node",
         )
@@ -84,14 +84,14 @@ class CoreStatusClientTest {
     }
 
     @Test
-    fun `native log sanitizer bounds hostile lines before publishing`() {
+    fun nativeLogSanitizerBoundsHostileLinesBeforePublishing() {
         val sanitized = CoreStatusLogSanitizer.sanitize("x".repeat(8_192))
 
         assertEquals(4_096, sanitized.length)
     }
 
     @Test
-    fun `close waits for in flight native query before returning`() = runBlocking {
+    fun closeWaitsForInFlightNativeQueryBeforeReturning() = runBlocking {
         val queryEntered = CountDownLatch(1)
         val releaseQuery = CountDownLatch(1)
         val client = client(
@@ -110,7 +110,7 @@ class CoreStatusClientTest {
     }
 
     @Test
-    fun `automatic profile publishes the auto group contract`() = runBlocking {
+    fun automaticProfilePublishesTheAutoGroupContract() = runBlocking {
         val client = client(
             box = IdleBox,
             profiles = listOf(profile("a"), profile("b")),

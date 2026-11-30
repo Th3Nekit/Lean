@@ -16,6 +16,7 @@ import libcore.Libcore
 import libcore.LocalDNSTransport
 import libcore.NB4AInterface
 import com.th3web.lean.core.LocalResolver
+import com.th3web.lean.data.net.ProbeRoute
 
 internal object WifiStateFormatter {
     fun format(ssid: String?, bssid: String?): String =
@@ -62,14 +63,13 @@ object ActiveNativeService {
 class LeanNativePlatform(context: Context) : BoxPlatformInterface, NB4AInterface {
     private val appContext = context.applicationContext
 
-    // A safe no-op when nothing is installed (currentOrNull, not require): sing-box
-    // calls this for every outbound socket it opens regardless of whether our VPN
-    // is actually running, so a standalone headless instance dialing off-VPN (see
-    // UrlTestPinger, no tunnel to escape, nothing to protect against) must not
-    // crash the dial just because ActiveNativeService has nothing installed yet.
-    // While a real LeanVpnService is running this behaves exactly as before.
     override fun autoDetectInterfaceControl(fd: Int) {
-        ActiveNativeService.currentOrNull()?.protectSocket(fd)
+        val service = ActiveNativeService.currentOrNull()
+        if (service != null) {
+            service.protectSocket(fd)
+        } else {
+            ProbeRoute.bindPastVpn(appContext, fd)
+        }
     }
 
     override fun findConnectionOwner(
@@ -121,11 +121,6 @@ object NekoNativeRuntime {
     private val lock = Any()
     private var resolver: LocalDNSTransport? = null
 
-    /**
-     * Whether libcore has been brought up in this process. Read by callers that may only
-     * touch the core's files while nothing holds them open, see the log trim in
-     * [com.th3web.lean.core.LeanVpnService.onCreate].
-     */
     val isInitialized: Boolean get() = initialized.get()
 
     fun ensureInitialized(context: Context): LocalDNSTransport = synchronized(lock) {

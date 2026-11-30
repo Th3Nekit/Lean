@@ -15,59 +15,35 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
 
-/**
- * Custom "Lean" duotone icon set, ported from the web prototype (`_proto/lean.html`, `const SVG`).
- *
- * Two families:
- *  - STROKE-only nav/confirm glyphs (`ST` in the prototype: stroke-width 2.2, round caps/joins;
- *    `check` uses 2.6).
- *  - FILLED duotone "bulk" glyphs (`if`): a soft silhouette (often `opacity .45`/`.55`), a solid
- *    accent, and an occasional white "spark". White accents must stay white regardless of tint,
- *    so we render with [Image] + a vector painter rather than [androidx.compose.material3.Icon]
- *    (which would re-tint everything).
- *
- * All `<circle>` / `<rect>` layers from the prototype are converted to SVG path-data strings so the
- * whole icon can be fed to [PathParser].
- */
 enum class LeanIcon {
     Chev, Back, Plus, Check, Sort, Power, Pulse, Palette, Lang, Apps, Cable, Layers,
     Route, Cloud, Speed, Info, Heart, Globe, Lan, Hub, Shield, Split, Gear, Servers,
     Refresh, Dots, Search, Support
 }
 
-/** How a single transcribed layer should be painted. */
 private sealed interface LayerKind {
-    /** Filled layer. [white] forces [Color.White] (spark accents); otherwise the tint is used. */
     data class Fill(val alpha: Float = 1f, val white: Boolean = false) : LayerKind
-    /** Stroked layer (no fill); always drawn in the tint color. */
     data class Stroke(val widthPx: Float) : LayerKind
 }
 
-/** A single drawable layer: SVG path-data plus how to paint it. */
 private class Layer(
     val pathData: String,
     val kind: LayerKind,
     val fillType: PathFillType = PathFillType.NonZero,
 )
 
-/* ---------------------------------------------------------------------------
- * Geometry helpers, convert <circle>/<rect> to SVG path-data strings.
- * ------------------------------------------------------------------------- */
-
-/** `<circle cx cy r>` as a closed two-arc path. */
 private fun circle(cx: Double, cy: Double, r: Double): String {
     val left = cx - r
     val d = r * 2
     return "M$left,${cy}a$r,$r 0 1,0 $d,0a$r,$r 0 1,0 ${-d},0z"
 }
 
-/** `<rect x y w h rx>` as a closed rounded-rect path (uniform corner radius). */
 private fun rect(x: Double, y: Double, w: Double, h: Double, rx: Double): String {
     if (rx <= 0.0) {
         return "M$x,${y}h${w}v${h}h${-w}z"
     }
-    val ix = w - 2 * rx // straight horizontal run
-    val iy = h - 2 * rx // straight vertical run
+    val ix = w - 2 * rx
+    val iy = h - 2 * rx
     return buildString {
         append("M${x + rx},$y")
         append("h$ix")
@@ -82,13 +58,7 @@ private fun rect(x: Double, y: Double, w: Double, h: Double, rx: Double): String
     }
 }
 
-/* ---------------------------------------------------------------------------
- * Layer tables, one per icon, in SVG paint order.
- * ------------------------------------------------------------------------- */
-
 private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
-
-    // ---- STROKE-only nav / confirm (ST: stroke-width 2.2; check 2.6) ----
     LeanIcon.Chev -> listOf(
         Layer("M9.5 5.5 16 12l-6.5 6.5", LayerKind.Stroke(2.2f)),
     )
@@ -112,22 +82,8 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
         Layer("M2.5 12h4l2.2-6.5 4 13L19 12h2.5", LayerKind.Stroke(2.2f)),
     )
 
-    // ---- FILLED duotone (if) ----
     LeanIcon.Palette -> listOf(
         Layer(circle(12.0, 12.0, 9.0), LayerKind.Fill(alpha = 0.45f)),
-        // The crescent's outer edge must trace the same r=9 circle as the base layer
-        // above (its two endpoints are points on that circle, and its arc radius
-        // matches): that is what guarantees it can never draw past the disc it is
-        // meant to sit inside. The path this replaces used an outer arc whose two
-        // endpoints were off that circle by a few hundredths (a transcription
-        // rounding slip from the web prototype this set was ported from), which is
-        // small enough to miss on a quick look but large enough that the crescent's
-        // lower tip visibly poked out past the base circle at render size, "the
-        // moon sticks out of the circle" in Lean's Appearance hub tile, verified
-        // with a rendered before/after and a swept distance check across the whole
-        // icon set (every other icon's layers already sit inside their own frame).
-        // Inner arc radius (7) only controls sliver thickness and has no bearing on
-        // the containment guarantee, which comes entirely from the outer arc.
         Layer("M11.216 3.034A9 9 0 1 0 20.966 11.216A7 7 0 1 1 11.216 3.034z", LayerKind.Fill()),
         Layer("M7.7 13.6 8.2 15l1.4.5-1.4.5-.5 1.4-.5-1.4L5.3 15.5l1.4-.5z", LayerKind.Fill()),
     )
@@ -142,7 +98,6 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
         ),
     )
     LeanIcon.Apps -> listOf(
-        // <g opacity=".45"> → apply .45 to each child
         Layer(rect(3.4, 3.4, 7.0, 7.0, 2.3), LayerKind.Fill(alpha = 0.45f)),
         Layer(rect(13.6, 3.4, 7.0, 7.0, 2.3), LayerKind.Fill(alpha = 0.45f)),
         Layer(rect(3.4, 13.6, 7.0, 7.0, 2.3), LayerKind.Fill(alpha = 0.45f)),
@@ -159,14 +114,11 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
         Layer(rect(10.85, 13.0, 2.3, 8.2, 1.15), LayerKind.Fill()),
     )
     LeanIcon.Layers -> listOf(
-        // <g opacity=".45">
         Layer("M12 10.6 21.2 14.6 12 18.6 2.8 14.6z", LayerKind.Fill(alpha = 0.45f)),
         Layer("M12 7 21.2 11 12 15 2.8 11z", LayerKind.Fill(alpha = 0.45f)),
         Layer("M12 3.4 21.2 7.4 12 11.4 2.8 7.4z", LayerKind.Fill()),
     )
     LeanIcon.Route -> listOf(
-        // prototype draws this stroke at opacity .45, but the required Stroke model has no alpha,
-        // so it is rendered at full tint: stroke colour follows the tint, width does not.
         Layer("M6 18.5h4a5 5 0 0 0 5-5V7.5", LayerKind.Stroke(2.4f)),
         Layer(circle(6.0, 18.5, 3.0), LayerKind.Fill()),
         Layer(circle(16.0, 6.0, 3.0), LayerKind.Fill()),
@@ -182,13 +134,8 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
         ),
     )
     LeanIcon.Speed -> listOf(
-        // Soft filled half-circle dome (gauge dial): a semicircular arc over the top,
-        // flat side down, opening downward. Center of the gauge is (12, 15).
         Layer("M3.5 15A8.5 8.5 0 0 1 20.5 15Z", LayerKind.Fill(alpha = 0.45f)),
-        // Straight solid needle from the dial's center (12, 15) pointing up-and-to-the-right,
-        // as a slim tapered sliver (speedometer needle).
         Layer("M12.81 15.74 17.5 9 11.19 14.26z", LayerKind.Fill()),
-        // Solid pivot hub at the gauge center.
         Layer(circle(12.0, 15.0, 1.6), LayerKind.Fill()),
     )
     LeanIcon.Info -> listOf(
@@ -208,14 +155,12 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
         Layer("M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18", LayerKind.Stroke(2f)),
     )
     LeanIcon.Lan -> listOf(
-        // <g opacity=".45">
         Layer(rect(9.0, 3.0, 6.0, 5.0, 1.6), LayerKind.Fill(alpha = 0.45f)),
         Layer(rect(3.0, 16.0, 6.0, 5.0, 1.6), LayerKind.Fill(alpha = 0.45f)),
         Layer(rect(15.0, 16.0, 6.0, 5.0, 1.6), LayerKind.Fill(alpha = 0.45f)),
         Layer("M12 8v3.4M6 13.6V16M18 13.6V16M6 13.6h12", LayerKind.Stroke(2f)),
     )
     LeanIcon.Hub -> listOf(
-        // <g opacity=".45">
         Layer(circle(12.0, 4.0, 2.0), LayerKind.Fill(alpha = 0.45f)),
         Layer(circle(12.0, 20.0, 2.0), LayerKind.Fill(alpha = 0.45f)),
         Layer(circle(4.6, 8.0, 2.0), LayerKind.Fill(alpha = 0.45f)),
@@ -244,7 +189,6 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
         ),
     )
     LeanIcon.Servers -> listOf(
-        // <g opacity=".45">
         Layer(rect(3.4, 4.0, 17.2, 6.6, 2.3), LayerKind.Fill(alpha = 0.45f)),
         Layer(rect(3.4, 13.4, 17.2, 6.6, 2.3), LayerKind.Fill(alpha = 0.45f)),
         Layer(circle(7.4, 7.3, 1.4), LayerKind.Fill()),
@@ -281,13 +225,8 @@ private fun layersFor(icon: LeanIcon): List<Layer> = when (icon) {
     )
 }
 
-/* ---------------------------------------------------------------------------
- * Vector build.
- * ------------------------------------------------------------------------- */
-
 private fun nodes(d: String) = PathParser().parsePathString(d).toNodes()
 
-/** Build an [ImageVector] for this icon tinted with [tint]; white sparks stay white. */
 fun LeanIcon.toImageVector(tint: Color): ImageVector {
     val builder = ImageVector.Builder(
         defaultWidth = 24.dp,
@@ -316,10 +255,6 @@ fun LeanIcon.toImageVector(tint: Color): ImageVector {
     return builder.build()
 }
 
-/**
- * Render a [LeanIcon] preserving its duotone colors (tinted body + white spark).
- * Uses [Image] + [rememberVectorPainter] so no single content-tint flattens the icon.
- */
 @Composable
 fun LeanIconImage(
     icon: LeanIcon,

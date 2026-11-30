@@ -45,12 +45,6 @@ import com.th3web.lean.ui.theme.leanGlass
 import com.th3web.lean.ui.theme.LeanCorner
 import com.th3web.lean.ui.tr
 
-/**
- * Whether the system has agreed to stop dozing us.
- *
- * Below M there is no such thing, and the getter can throw on odd ROMs, in both cases we
- * assume the good outcome rather than nagging on a device where nothing is wrong.
- */
 fun isIgnoringBatteryOptimisations(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
     val power = context.getSystemService(PowerManager::class.java) ?: return true
@@ -58,15 +52,8 @@ fun isIgnoringBatteryOptimisations(context: Context): Boolean {
         .getOrDefault(true)
 }
 
-/**
- * Opens the exemption request. Falls back to the battery-optimisation list when the direct
- * dialog is unavailable, some vendor ROMs remove that activity, and a control that
- * silently does nothing when tapped is worse than one extra step.
- */
 fun requestIgnoreBatteryOptimisations(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-    // Fully qualified: several call sites also import our Settings type, where a bare
-    // `Settings.` would silently resolve to the wrong one.
     val direct = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
         .setData(Uri.parse("package:${context.packageName}"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -76,14 +63,6 @@ fun requestIgnoreBatteryOptimisations(context: Context) {
     runCatching { context.startActivity(list) }
 }
 
-/**
- * dontkillmyapp.com's page for this phone's vendor.
- *
- * Granting the exemption is only half the job on the ROMs people actually complain about:
- * Xiaomi, Huawei, Samsung and the rest each add their own killer on top, with its own
- * buried switch. That site is the maintained guide for exactly those steps, so the card
- * points at the vendor's page and falls back to the index for anything unlisted.
- */
 fun dontKillMyAppUrl(): String {
     val vendor = Build.MANUFACTURER.orEmpty().lowercase().trim()
     return if (vendor in DONT_KILL_MY_APP_VENDORS) {
@@ -93,7 +72,6 @@ fun dontKillMyAppUrl(): String {
     }
 }
 
-/** The vendors that site keeps a dedicated page for. */
 private val DONT_KILL_MY_APP_VENDORS = setOf(
     "asus", "blackview", "blu", "doogee", "google", "hmd global", "honor", "htc",
     "huawei", "infinix", "itel", "lenovo", "lge", "meizu", "motorola", "nokia",
@@ -101,18 +79,6 @@ private val DONT_KILL_MY_APP_VENDORS = setOf(
     "vivo", "wiko", "xiaomi", "zte",
 )
 
-/**
- * The «работа в фоне» warning, shown on the home screen right under the ping pill.
- *
- * It duplicates a row that already exists in Соединение, and so: the setting
- * that decides whether the tunnel survives being backgrounded was the one nobody found.
- * Users kept reporting the tunnel dying "by itself" while the switch that prevents it sat
- * two screens deep.
- *
- * Shows nothing at all once the exemption is granted: this is a warning, not a permanent
- * fixture, and re-reads the answer on every resume, so it disappears the moment the user
- * comes back from granting it.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BackgroundWorkCard(modifier: Modifier = Modifier) {
@@ -130,16 +96,9 @@ fun BackgroundWorkCard(modifier: Modifier = Modifier) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    // Two ways out, because the system's answer is not always the truth. On several
-    // vendor ROMs isIgnoringBatteryOptimizations keeps saying false after the exemption
-    // has been granted, and the whitelist that actually decides whether an app survives
-    // is the vendor's own, which no API exposes, so a user who did everything the card
-    // asked was left looking at it forever, with no way to say so.
     if (exempt || settings.batteryWarningHidden) return
 
     Surface(
-        // Glass like every other card on Home; the red rim below is what carries the
-        // warning, and it stays whatever the density is.
         modifier = modifier.fillMaxWidth().leanGlass(LeanCorner.Card, LeanColors.Surface),
         shape = LeanCorner.Card,
         color = Color.Transparent,
@@ -162,10 +121,6 @@ fun BackgroundWorkCard(modifier: Modifier = Modifier) {
                 color = LeanColors.TextSecondary,
             )
             Spacer(Modifier.height(10.dp))
-            // FlowRow, not Row: three labels whose length changes with the language cannot
-            // be guaranteed to fit one line. A plain Row hands out width in order and
-            // leaves the last child whatever remains, which on a narrow screen was a few
-            // dp, enough to render «Уже сделал» one character per line.
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,9 +155,6 @@ private fun CardAction(label: String, primary: Boolean, onClick: () -> Unit) {
             label,
             style = MaterialTheme.typography.labelLarge,
             color = if (primary) LeanColors.Error else LeanColors.TextSecondary,
-            // A button label is one line by definition. Without this a squeezed button
-            // wraps its text instead of keeping its own width, and Compose will break a
-            // word down to single characters to obey the constraint it was given.
             maxLines = 1,
             softWrap = false,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),

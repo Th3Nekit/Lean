@@ -21,7 +21,6 @@ import com.th3web.lean.data.model.Subscription
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MergeStoreTest {
-
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
@@ -145,7 +144,6 @@ class MergeStoreTest {
             ),
         )
 
-        // Same folder name, different id — a backup taken on another install.
         repository.mergeStore(
             StoreData(
                 subscriptions = listOf(
@@ -186,8 +184,6 @@ class MergeStoreTest {
         val repository = repo()
         repository.replaceStore(StoreData())
 
-        // The folder list is empty, so "ghost" resolves to nothing. Keeping the id would
-        // file the subscription behind a header that is never drawn, i.e. hide it.
         repository.mergeStore(
             StoreData(
                 subscriptions = listOf(

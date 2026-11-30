@@ -4,25 +4,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-/**
- * The four hand-authored MD3 base schemes, lifted out of `Theme.kt`.
- *
- * They are `internal`, not `private`, for one concrete reason: the Оформление preview
- * has to build a complete draft scheme for a look that is not the active one (a preset
- * thumbnail, a slider still under the finger) without writing a single global token.
- * [leanPalette] is the pure function that does it, and it needs these bases in scope.
- *
- * A scheme is only ever a base here: the seed repoints its accent roles
- * ([LeanAccent.applyTo] / [LeanAccent.applyToLight]), and [leanPalette] then applies the
- * surface tint, the contrast step, the error ink and the role overrides. Nothing writes
- * to these values.
- */
-
-/**
- * "Refined Cool" MD3 dark scheme, steel-indigo primary on cool tonal
- * neutrals. Fully specified (including the surfaceContainer ladder), so stock
- * M3 components land on the exact tonal steps the design uses.
- */
 internal val LeanDarkScheme = darkColorScheme(
     primary = Color(0xFFB1C4E6),
     onPrimary = Color(0xFF1C314D),
@@ -61,12 +42,6 @@ internal val LeanDarkScheme = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
-/**
- * AMOLED variant, identical to [LeanDarkScheme] except the base canvas
- * collapses to pure black and the container ladder shifts one step darker
- * (while staying visibly raised so cards remain legible); outlineVariant is
- * one step dimmer so hairlines don't glow on true black.
- */
 internal val LeanAmoledScheme = darkColorScheme(
     primary = Color(0xFFB1C4E6),
     onPrimary = Color(0xFF1C314D),
@@ -105,17 +80,6 @@ internal val LeanAmoledScheme = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
-/**
- * «Глубина чёрного → мягкая», [LeanAmoledScheme] with the raised ladder lifted one
- * step. The canvas stays exactly `#000000` (that is what matters of AMOLED: black
- * pixels are off pixels); only the cards climb, from `#12151B/#1A1D24/#24272F` to
- * `#181B22/#20242C/#2C3038`.
- *
- * This exists because the absolute ladder is tuned for a good panel. On a cheap or aged
- * OLED the first two steps above true black are where near-black banding and grey-crush
- * live, so a card can read as a smear rather than a pane. One step up costs nothing on a
- * good screen and rescues the bad one.
- */
 internal val LeanAmoledSchemeSoft = LeanAmoledScheme.copy(
     surfaceBright = Color(0xFF363943),
     surfaceContainerLow = Color(0xFF101319),
@@ -126,14 +90,6 @@ internal val LeanAmoledSchemeSoft = LeanAmoledScheme.copy(
     outlineVariant = Color(0xFF3D4450),
 )
 
-/**
- * "Refined Cool" MD3 light scheme, the deliberate light counterpart of
- * [LeanDarkScheme] on the same cool-neutral family: an airy off-white canvas
- * (`#FAF9FD`), the standard MD3 light surface-container ladder descending
- * into light grays, dark-on-light inks and the steel accent flipped to its
- * tone-40 roles. Accent roles here are the Steel seed's light mapping; a
- * non-default seed repoints them via [LeanAccent.applyToLight].
- */
 internal val LeanLightScheme = lightColorScheme(
     primary = Color(0xFF46608A),
     onPrimary = Color(0xFFFFFFFF),

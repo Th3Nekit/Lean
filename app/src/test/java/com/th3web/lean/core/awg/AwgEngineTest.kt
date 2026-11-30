@@ -26,7 +26,7 @@ import com.th3web.lean.data.model.Profile
 @Config(sdk = [34])
 class AwgEngineTest {
     @Test
-    fun `success follows ownership order and repeated close turns off once`() = runBlocking {
+    fun successFollowsOwnershipOrderAndRepeatedCloseTurnsOffOnce() = runBlocking {
         val events = mutableListOf<String>()
         val native = FakeNative(events)
         val tunnel = FakeTunnel(events)
@@ -53,7 +53,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `negative turnOn closes detached fd and never turns off`() = runBlocking {
+    fun negativeTurnOnClosesDetachedFdAndNeverTurnsOff() = runBlocking {
         val events = mutableListOf<String>()
         val native = FakeNative(events, turnOnResult = -1)
         val tunnel = FakeTunnel(events)
@@ -72,17 +72,8 @@ class AwgEngineTest {
         assertEquals(1, tunnel.rawCloseCalls)
     }
 
-    /**
-     * A peer that never answers must fail the connect, not be reported as connected.
-     *
-     * Everything mechanical succeeds here — the device is configured and both sockets are
-     * protected — yet the far side never handshakes, which is what a wrong key, a wrong
-     * Endpoint or mismatched obfuscation parameters look like: no error anywhere, no
-     * traffic ever. Testers reported precisely that ("подключается, ошибок нет, скорости
-     * нет"), and the whole session teardown below is what used to be missing.
-     */
     @Test
-    fun `a peer that never handshakes fails instead of reporting connected`() = runBlocking {
+    fun aPeerThatNeverHandshakesFailsInsteadOfReportingConnected() = runBlocking {
         val events = mutableListOf<String>()
         val native = FakeNative(events).apply { handshakeSeconds = 0L }
         val tunnel = FakeTunnel(events)
@@ -93,14 +84,13 @@ class AwgEngineTest {
 
         checkNotNull(error)
         assertTrue(error.message.orEmpty().contains("рукопожатие"))
-        // Never reported as started, and the handle and TUN are both released.
         assertTrue(events.none { it.startsWith("started:") })
         assertEquals(listOf("native.off:17", "tun.close:11"), events.takeLast(2))
         assertEquals(1, native.turnOffCalls)
     }
 
     @Test
-    fun `protect failure rolls live handle back before controller close`() = runBlocking {
+    fun protectFailureRollsLiveHandleBackBeforeControllerClose() = runBlocking {
         val events = mutableListOf<String>()
         val native = FakeNative(events)
         val tunnel = FakeTunnel(events)
@@ -116,7 +106,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `stale generation before native closes raw fd and newer generation is untouched`() = runBlocking {
+    fun staleGenerationBeforeNativeClosesRawFdAndNewerGenerationIsUntouched() = runBlocking {
         val events = mutableListOf<String>()
         var checks = 0
         val native = FakeNative(events)
@@ -135,7 +125,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `selector routes awg without touching Neko runtime and rejects mixed selection`() = runBlocking {
+    fun selectorRoutesAwgWithoutTouchingNekoRuntimeAndRejectsMixedSelection() = runBlocking {
         val awgProfile = profile()
         var nekoStarts = 0
         var awgStarts = 0
@@ -162,7 +152,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `selector keeps non awg profiles on Neko runtime`() = runBlocking {
+    fun selectorKeepsNonAwgProfilesOnNekoRuntime() = runBlocking {
         var nekoStarts = 0
         var awgStarts = 0
         val selector = EngineSelector(
@@ -178,7 +168,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `selector passes one immutable profile snapshot to awg runtime`() = runBlocking {
+    fun selectorPassesOneImmutableProfileSnapshotToAwgRuntime() = runBlocking {
         val events = mutableListOf<String>()
         var providerReads = 0
         val provider: suspend (ConnectionCommand) -> List<Profile> = {
@@ -214,7 +204,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `network handover before tun acquire re-resolves endpoint on the new network`() = runBlocking {
+    fun networkHandoverBeforeTunAcquireReresolvesEndpointOnTheNewNetwork() = runBlocking {
         val events = mutableListOf<String>()
         var network = "A"
         var resolverCalls = 0
@@ -281,7 +271,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `every native and protect boundary rolls back owned resources`() = runBlocking {
+    fun everyNativeAndProtectBoundaryRollsBackOwnedResources() = runBlocking {
         listOf("turnOn", "socketV4", "socketV6").forEach { failAt ->
             val events = mutableListOf<String>()
             val native = FakeNative(events, failAt = failAt)
@@ -329,7 +319,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `stale generation at each ownership boundary never leaks resources`() = runBlocking {
+    fun staleGenerationAtEachOwnershipBoundaryNeverLeaksResources() = runBlocking {
         for (allowedChecks in 0..8) {
             val events = mutableListOf<String>()
             var checks = 0
@@ -374,7 +364,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `cancellation rolls back and remains cancellation`() = runBlocking {
+    fun cancellationRollsBackAndRemainsCancellation() = runBlocking {
         val events = mutableListOf<String>()
         val native = FakeNative(events)
         val tunnel = FakeTunnel(events)
@@ -398,7 +388,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `turnOff exception never prevents controller close`() = runBlocking {
+    fun turnOffExceptionNeverPreventsControllerClose() = runBlocking {
         val rollbackEvents = mutableListOf<String>()
         val rollbackNative = FakeNative(rollbackEvents, turnOffThrows = true)
         val rollbackTunnel = FakeTunnel(rollbackEvents)
@@ -423,7 +413,7 @@ class AwgEngineTest {
     }
 
     @Test
-    fun `closing generation n cannot close generation n plus one`() = runBlocking {
+    fun closingGenerationNCannotCloseGenerationNPlusOne() = runBlocking {
         val events = mutableListOf<String>()
         val native = FakeNative(events, handles = ArrayDeque(listOf(21, 22)))
         val tunnel = FakeTunnel(events)
@@ -539,7 +529,6 @@ class AwgEngineTest {
         override fun close(generation: Long) {
             events += "tun.close:$generation"
         }
-
     }
 
     private class FakeNative(
@@ -575,11 +564,6 @@ class AwgEngineTest {
             return 10
         }
 
-        /**
-         * A peer that HAS handshaken, which is the normal case every other test assumes.
-         * `handshakeSeconds = 0` reproduces the silent dead tunnel: UAPI reports the peer
-         * as never having answered.
-         */
         var handshakeSeconds: Long = 1_700_000_000L
 
         override fun getConfig(handle: Int): String =

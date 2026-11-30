@@ -9,17 +9,7 @@ import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.model.RealitySettings
 import com.th3web.lean.data.model.TlsSettings
 
-/**
- * Who decides the ClientHello.
- *
- * Forcing a Chrome fingerprint onto every TLS node is OUR behaviour, not the share
- * link's — other clients only apply `fp` when the link carries one. There was no way to
- * turn it off, so a server or middlebox that dislikes the mimicked hello failed in Lean
- * and worked elsewhere with nothing in the UI to try. «Выключено» is that escape hatch,
- * and these tests pin the precedence it lives inside.
- */
 class UtlsFingerprintTest {
-
     private fun json(o: Outbound, s: Settings) =
         SingBoxConfig.buildJson(Profile(name = "n", outbound = o), s)
 
@@ -33,12 +23,12 @@ class UtlsFingerprintTest {
     )
 
     @Test
-    fun `plain TLS gets a mimicked hello by default`() {
+    fun plainTLSGetsAMimickedHelloByDefault() {
         assertTrue(json(vless(plainTls), Settings()).contains("\"utls\""))
     }
 
     @Test
-    fun `off sends the core's own hello on plain TLS`() {
+    fun offSendsTheCoresOwnHelloOnPlainTLS() {
         val out = json(vless(plainTls), Settings(utlsFingerprint = SingBoxConfig.UTLS_OFF))
         assertFalse(
             "«Выключено» must actually drop the uTLS block — it is the only lever a user " +
@@ -48,16 +38,14 @@ class UtlsFingerprintTest {
     }
 
     @Test
-    fun `reality keeps a fingerprint even when the setting says off`() {
-        // sing-box's Reality client is built ON uTLS and has no no-fingerprint mode, so
-        // honouring "off" there would emit a config that cannot dial at all.
+    fun realityKeepsAFingerprintEvenWhenTheSettingSaysOff() {
         val out = json(vless(realityTls), Settings(utlsFingerprint = SingBoxConfig.UTLS_OFF))
         assertTrue("Reality must still carry a fingerprint:\n$out", out.contains("\"utls\""))
         assertTrue(out.contains("chrome"))
     }
 
     @Test
-    fun `a fingerprint named by the link wins over the setting`() {
+    fun aFingerprintNamedByTheLinkWinsOverTheSetting() {
         val out = json(
             vless(plainTls.copy(utlsFingerprint = "firefox")),
             Settings(utlsFingerprint = SingBoxConfig.UTLS_OFF),
@@ -66,9 +54,7 @@ class UtlsFingerprintTest {
     }
 
     @Test
-    fun `quic never carries utls regardless of the setting`() {
-        // sing-box's QUIC dialer rejects a uTLS config outright ("unsupported usage for
-        // uTLS"), so the outbound would build and then fail every dial.
+    fun quicNeverCarriesUtlsRegardlessOfTheSetting() {
         val hy2 = Outbound.Hysteria2(
             server = "h.example.com", serverPort = 443, password = "p",
             tls = TlsSettings(enabled = true),

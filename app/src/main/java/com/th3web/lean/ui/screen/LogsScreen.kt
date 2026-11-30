@@ -54,10 +54,6 @@ fun LogsScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
 
-    // Keyed on the list identity, not its size: the buffer is capped, so once it
-    // saturates the size is a constant forever and a size-keyed effect never fires
-    // again, auto-follow died exactly when the log got busy enough to need it, which
-    // read as "the log froze" while lines kept arriving.
     LaunchedEffect(logs) {
         if (logs.isNotEmpty()) listState.animateScrollToItem(logs.size - 1)
     }
@@ -66,9 +62,6 @@ fun LogsScreen(onBack: () -> Unit) {
         containerColor = LeanColors.Background,
         topBar = {
             TopAppBar(
-                // tr(), not stringResource(): the app has its own language switch, and an
-                // Android string resource follows the system locale instead. With the app
-                // set to English on a Russian phone this header alone stayed «Логи».
                 title = { Text(tr("Логи")) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -149,8 +142,6 @@ fun LogsScreen(onBack: () -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .leanGlass(MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow),
                 shape = MaterialTheme.shapes.large,
-                // Transparent: [leanGlass] above paints it, falling back to this same
-                // surface when «Стекло» is off.
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
             ) {
                 LazyColumn(

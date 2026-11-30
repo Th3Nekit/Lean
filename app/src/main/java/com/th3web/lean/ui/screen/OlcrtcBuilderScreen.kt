@@ -36,20 +36,6 @@ import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.theme.LeanCorner
 import com.th3web.lean.ui.tr
 
-/**
- * Builds one olcRTC server, either from a pasted line or by hand.
- *
- * It gets a screen of its own because olcRTC is the one protocol here that cannot be
- * described by «host:port + credentials». There is no server to dial at all: the client
- * joins a meeting room on Jitsi / Telemost / WB Stream and meets the far side inside, so
- * what has to be entered is a room, a shared key, a provider and a transport, four
- * fields the generic add-server sheet has no shape for.
- *
- * The paste box on top and the fields below are the same data,: pasting
- * fills the fields, so a line from a bot can be checked and corrected before it is saved
- * rather than being an opaque blob. The link notation is upstream's published one, so a
- * line minted anywhere works here.
- */
 @Composable
 fun OlcrtcBuilderScreen(onBack: () -> Unit) {
     val app = LeanApp.instance
@@ -78,9 +64,6 @@ fun OlcrtcBuilderScreen(onBack: () -> Unit) {
         status = tr("Готово — проверьте поля ниже и сохраните.")
     }
 
-    // A key is 32 bytes of hex and the room is what identifies the meeting; without
-    // either there is nothing to save, and saying so up front beats a profile that fails
-    // at connect time.
     val keyLooksRight = key.length == KEY_HEX_LENGTH && key.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
     val canSave = room.isNotBlank() && keyLooksRight
 
@@ -229,7 +212,6 @@ fun OlcrtcBuilderScreen(onBack: () -> Unit) {
     }
 }
 
-/** The app's text field, so this screen matches every other input in it. */
 @Composable
 private fun LeanField(
     value: String,
@@ -255,11 +237,8 @@ private fun LeanField(
     )
 }
 
-/** Auth providers olcrtc ships. Order is the order the segmented control shows. */
 private val PROVIDERS = listOf("jitsi", "telemost", "wbstream")
 
-/** Transports, `datachannel` first because upstream recommends starting there. */
 private val TRANSPORTS = listOf("datachannel", "vp8channel", "seichannel", "videochannel")
 
-/** 32 bytes, hex, what `openssl rand -hex 32` produces. */
 private const val KEY_HEX_LENGTH = 64

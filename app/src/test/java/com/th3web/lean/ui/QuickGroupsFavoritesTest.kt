@@ -8,13 +8,7 @@ import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.model.Subscription
 
-/**
- * Home's quick-pick grouping, with the starred-servers group testers asked for.
- *
- * Pure function over StoreData, so no Android runtime is involved.
- */
 class QuickGroupsFavoritesTest {
-
     private fun server(
         id: String,
         subId: String? = null,
@@ -33,13 +27,13 @@ class QuickGroupsFavoritesTest {
         StoreData(profiles = profiles.toList(), subscriptions = subs)
 
     @Test
-    fun `no favourites means no favourites group`() {
+    fun noFavouritesMeansNoFavouritesGroup() {
         val groups = buildQuickGroups(store(server("a"), server("b")), selectedId = null)
         assertTrue(groups.none { it.id == HomeViewModel.FAVORITES_GROUP_ID })
     }
 
     @Test
-    fun `the favourites group leads and holds exactly the starred servers`() {
+    fun theFavouritesGroupLeadsAndHoldsExactlyTheStarredServers() {
         val sub = Subscription(id = "s1", name = "Sub", url = "https://example.com/s")
         val groups = buildQuickGroups(
             store(
@@ -59,9 +53,7 @@ class QuickGroupsFavoritesTest {
     }
 
     @Test
-    fun `favourites stay pinned first even when another group pings better`() {
-        // The whole point of starring: a group that exists because the user chose it must
-        // not sink because some other group happens to be faster.
+    fun favouritesStayPinnedFirstEvenWhenAnotherGroupPingsBetter() {
         val sub = Subscription(id = "s1", name = "Fast", url = "https://example.com/s")
         val groups = buildQuickGroups(
             store(
@@ -75,7 +67,7 @@ class QuickGroupsFavoritesTest {
     }
 
     @Test
-    fun `favourites lead even over the group holding the selected server`() {
+    fun favouritesLeadEvenOverTheGroupHoldingTheSelectedServer() {
         val sub = Subscription(id = "s1", name = "Sub", url = "https://example.com/s")
         val groups = buildQuickGroups(
             store(
@@ -90,9 +82,7 @@ class QuickGroupsFavoritesTest {
     }
 
     @Test
-    fun `a starred server also stays in its own group`() {
-        // Favourites is a shortcut, not a move: its source group must not look like it
-        // lost a server.
+    fun aStarredServerAlsoStaysInItsOwnGroup() {
         val sub = Subscription(id = "s1", name = "Sub", url = "https://example.com/s")
         val groups = buildQuickGroups(
             store(
@@ -107,7 +97,7 @@ class QuickGroupsFavoritesTest {
     }
 
     @Test
-    fun `favourites are ordered fastest first like every other group`() {
+    fun favouritesAreOrderedFastestFirstLikeEveryOtherGroup() {
         val groups = buildQuickGroups(
             store(
                 server("slow", latency = 400, favorite = true),

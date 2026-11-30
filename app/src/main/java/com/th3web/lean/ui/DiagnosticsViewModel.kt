@@ -13,16 +13,7 @@ import com.th3web.lean.LeanApp
 import com.th3web.lean.data.SettingsDefaults
 import com.th3web.lean.data.net.DpiProbe
 
-/**
- * Drives «Почему не работает»: runs [DpiProbe], turns the findings into advice, and —
- * when the user asks — applies the settings that follow from them.
- *
- * The advice is derived, never stored: a recommendation that outlives the measurement it
- * came from is how an app ends up telling someone to turn on fragmentation on a network
- * where nothing is being filtered.
- */
 class DiagnosticsViewModel : ViewModel() {
-
     private val app get() = LeanApp.instance
     private val settings get() = app.settings
 
@@ -60,19 +51,8 @@ class DiagnosticsViewModel : ViewModel() {
         _running.value = false
     }
 
-    /**
-     * One piece of advice, with [actionable] telling the screen whether the app can do
-     * anything about it or the user simply needs to know.
-     */
     data class Advice(val text: String, val actionable: Boolean)
 
-    /**
-     * What the findings mean, in the order of what to do first.
-     *
-     * Each line maps one measured fault to the one setting that addresses it. Nothing is
-     * suggested without evidence — an empty list means the link is clean, which is itself
-     * worth saying, because it moves the search to the server rather than the network.
-     */
     val advice: List<Advice>
         get() {
             val report = DpiProbe.Report(_findings.value)
@@ -125,18 +105,9 @@ class DiagnosticsViewModel : ViewModel() {
             return list
         }
 
-    /** True when there is a settings change to offer. */
     val canApply: Boolean
         get() = !_running.value && advice.any { it.actionable }
 
-    /**
-     * Applies exactly what the findings call for, and nothing else.
-     *
-     * Each write is conditional on its own evidence, so running this on a clean network
-     * changes nothing. Values the user has already set to something deliberate are left
-     * alone where that is meaningful: the uTLS fingerprint is only set when it is still
-     * the default, because someone who picked firefox for a reason should keep it.
-     */
     fun applyRecommended() {
         viewModelScope.launch {
             val report = DpiProbe.Report(_findings.value)
@@ -152,15 +123,9 @@ class DiagnosticsViewModel : ViewModel() {
                 }
             }
             if (dnsForged) {
-                // Only when the user is still on a plain resolver: a DoH endpoint they
-                // chose themselves is already the right shape, and overwriting it with
-                // ours would be the app deciding who they trust.
                 if (!current.remoteDns.startsWith("https://")) {
                     settings.setRemoteDns(SettingsDefaults.REMOTE_DNS)
                 }
-                // `dnsRouting` is already on for every install and has no switch of its
-                // own (only a restored backup can turn it off), so there is nothing to
-                // write here — the DoH resolver above is the whole fix.
             }
             _applied.value = true
         }

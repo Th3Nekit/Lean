@@ -49,8 +49,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.th3web.lean.LeanApp
 import com.th3web.lean.core.CoreManager
+import com.th3web.lean.core.ServerPing
 import com.th3web.lean.core.UrlTestPinger
 import com.th3web.lean.core.VpnState
 import com.th3web.lean.data.Settings
@@ -87,7 +90,10 @@ import com.th3web.lean.data.model.Folder
 import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.model.Subscription
 import com.th3web.lean.data.net.PingState
-import com.th3web.lean.data.net.Pinger
+import com.th3web.lean.data.net.SubscriptionHwidRequired
+import com.th3web.lean.data.net.LoadCheck
+import com.th3web.lean.data.net.TransferCheck
+import com.th3web.lean.data.net.TransferVerdict
 import com.th3web.lean.data.net.runPingBurst
 import com.th3web.lean.data.parse.ShareLinks
 import com.th3web.lean.data.resolveProfileSelection
@@ -98,8 +104,11 @@ import com.th3web.lean.ui.components.LeanBadge
 import com.th3web.lean.ui.components.PingGlyph
 import com.th3web.lean.ui.components.ServerRow
 import com.th3web.lean.ui.components.SubscriptionCard
+import com.th3web.lean.ui.components.SubscriptionHwidHint
 import com.th3web.lean.ui.components.SubscriptionServerRow
 import com.th3web.lean.ui.components.TelegramPromoBanner
+import com.th3web.lean.ui.components.enableHwidAndRetry
+import com.th3web.lean.ui.components.hwidRejectedMessage
 import com.th3web.lean.ui.components.latencyTier
 import com.th3web.lean.ui.components.leanSectionStyle
 import com.th3web.lean.ui.components.leanSectionText
@@ -128,22 +137,11 @@ import kotlinx.coroutines.withContext
 fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     val app = LeanApp.instance
     val store by app.profiles.state.collectAsStateWithLifecycle()
-    // Hot [state] (not the cold [flow] with a default initialValue): on a config change
-    // (screen rotation) a cold flow re-subscribes and emits the DEFAULT Settings() for the
-    // first frame until DataStore re-reads from disk, which flashed serverSort back to
-    // «По умолчанию» (the "rotation resets my ping sort" bug). [state] already holds the
-    // persisted value, so the first post-rotation frame is already correct.
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val vpnState by CoreManager.state.collectAsStateWithLifecycle()
     val coreGroups by CoreManager.groups.collectAsStateWithLifecycle()
-    // Real proxied per-node delays from the core's urltest ("auto" group), keyed by
-    // profile id, only while connected. The rows prefer this over the edge probe so the
-    // shown latency reflects whether the node actually carries traffic (delayMs < 0 = ✗).
     val liveDelays = remember(vpnState, coreGroups) {
         if (vpnState is VpnState.Connected) {
-            // Nodes with no measurement yet are dropped, not mapped to a number: a row
-            // with no live result must fall back to its own ping instead of claiming an
-            // authoritative one it doesn't have.
             coreGroups.firstOrNull { it.tag == "auto" }?.items.orEmpty()
                 .mapNotNull { node -> node.delayMs?.let { node.tag.removePrefix("node-") to it } }
                 .toMap()
@@ -155,8 +153,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     val clipboard = rememberLeanClipboard()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
-    // Short transient toast helper, replaces a previous in-flight message so
-    // rapid actions don't queue up.
     fun toast(message: String) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
@@ -164,17 +160,35 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         }
     }
 
-    // Import a WireGuard / AmneziaWG «.conf» from the system file picker. «.conf»
-    // has no registered MIME type, so we accept the broad set and parse by content
-    // (the core's WgConfig sniffs the «[Interface]» header). The file is read and
-    // imported off the main thread; feedback mirrors the snackbar pattern above.
+    fun offerHwidRetry(url: String) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val sendHwid = app.settings.state.value.sendHwid
+            val answer = snackbar.showSnackbar(
+                message = hwidRejectedMessage(sendHwid),
+                actionLabel = if (sendHwid) tr("Повторить") else tr("Включить HWID"),
+                duration = SnackbarDuration.Long,
+            )
+            if (answer != SnackbarResult.ActionPerformed) return@launch
+            val retry = app.profiles.hwidFailures.value.values.firstOrNull { it.url == url }
+            val results = enableHwidAndRetry(retry)
+            toast(
+                when {
+                    results.all { it.isSuccess } ->
+                        tr("Добавлено серверов: %d").format(results.sumOf { it.getOrDefault(0) })
+                    results.any { it.exceptionOrNull() is SubscriptionHwidRequired } ->
+                        hwidRejectedMessage(sendHwid = true)
+                    else -> tr("Не удалось обновить подписку")
+                },
+            )
+        }
+    }
+
     val importConfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            // Resolve a profile name from the display name (strip a trailing
-            // «.conf»); blank → the core falls back to the peer host.
             val displayName = withContext(Dispatchers.IO) {
                 runCatching {
                     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -196,57 +210,36 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
             val result = app.profiles.importConfFile(text, name)
             when {
                 result.count <= 0 -> toast(tr("Не удалось разобрать файл"))
-                // AmneziaWG is now a first-class endpoint, so the import is a plain
-                // success, just name the protocol that was recognised.
                 result.isAmnezia -> toast(tr("Импортирован сервер AmneziaWG"))
-                // A .conf carries exactly one peer; anything importing several servers
-                // came from a config file that holds a list, so say how many rather than
-                // naming a protocol that may not be the only one in the file.
                 result.count == 1 -> toast(tr("Импортирован 1 сервер"))
                 else -> toast("${tr("Импортировано серверов")}: ${result.count}")
             }
         }
     }
 
-    // Search + protocol filter survive rotation / back-stack restore.
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddSub by remember { mutableStateOf(false) }
     var addSubError by remember { mutableStateOf(false) }
-    // In-flight guards for the two add dialogs. A subscription fetch has a 45 s budget
-    // and the dialogs showed no busy state, so «Добавить» stayed live for the whole
-    // wait: a second tap started a second add, and each one persists a fresh
-    // subscription row before the network call, duplicates that outlive a cancel.
     var addSubBusy by remember { mutableStateOf(false) }
     var showAddServer by remember { mutableStateOf(false) }
     var addServerError by remember { mutableStateOf(false) }
     var addServerBusy by remember { mutableStateOf(false) }
 
-    // Context-menu driven dialogs.
     var editSub by remember { mutableStateOf<Subscription?>(null) }
     var editSubError by remember { mutableStateOf(false) }
     var deleteSub by remember { mutableStateOf<Subscription?>(null) }
     var renameTarget by remember { mutableStateOf<Profile?>(null) }
     var awgTarget by remember { mutableStateOf<Profile?>(null) }
-    // Per-subscription "is refreshing" set, so the card's refresh glyph spins
-    // for the real duration of updateSubscription (not a fixed 600ms burst).
     val refreshingSubs = remember { mutableStateMapOf<String, Boolean>() }
 
     val selectedId = resolveProfileSelection(settings.selectedProfileId, store.profiles)
     val protocols = remember(store.profiles) { store.profiles.map { it.outbound.protocol }.distinct() }
 
-    // Per-subscription expand state lives on the screen, not in [SubscriptionCard]:
-    // the screen owns the row items and decides whether to emit them. A missing key
-    // means expanded, so a subscription nobody has touched stays open;
-    // [isSubExpanded]/[toggleSub] are the only readers of that rule.
-    //
-    // Plain remember, not rememberSaveable: a SnapshotStateMap has no default Saver.
     val expandedSubs = remember { mutableStateMapOf<String, Boolean>() }
     fun isSubExpanded(id: String) = expandedSubs[id] ?: true
     fun toggleSub(id: String) { expandedSubs[id] = !isSubExpanded(id) }
 
-    // Folders follow the same rule as subscriptions: absent means open, so one made just
-    // now is not hiding what the user has only this second put into it.
     var newFolderName by remember { mutableStateOf("") }
     var showAddFolder by remember { mutableStateOf(false) }
     var renameFolderTarget by remember { mutableStateOf<Folder?>(null) }
@@ -257,10 +250,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     fun isFolderExpanded(id: String) = expandedFolders[id] ?: true
     fun toggleFolder(id: String) { expandedFolders[id] = !isFolderExpanded(id) }
 
-    // One control for the whole section. It collapses while anything is still open and
-    // expands once everything is shut, so the same tap always does the thing the list is
-    // not already doing, and a provider with fifty servers can be put away in one go.
-    // Folders count too: with everything filed away, the section is one tap from tidy.
     val allSubsCollapsed = store.subscriptions.isNotEmpty() &&
         store.subscriptions.none { isSubExpanded(it.id) } &&
         store.folders.none { expandedFolders[it.id] ?: true }
@@ -270,31 +259,25 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         store.folders.forEach { expandedFolders[it.id] = expand }
     }
 
-    // Group the whole profile list by subscriptionId once per store change, so
-    // the manual list, each sub's slice, and each sub's total count index into
-    // this map instead of re-scanning the full list per consumer (was O(subs ×
-    // profiles) every recomposition; the ping burst replaces store.profiles on
-    // every per-server write, so that scan ran N times).
     val bySub = remember(store.profiles) { store.profiles.groupBy { it.subscriptionId } }
 
-    // Drop a stale protocol filter: if the selected protocol no longer exists
-    // (all its servers were deleted / it vanished after a refresh), its chip is
-    // gone too, without this the list would be stuck empty with no way back
-    // except «Все».
     LaunchedEffect(protocols) {
         if (filter != null && filter !in protocols) filter = null
     }
 
+    val transferResults by TransferCheck.results.collectAsStateWithLifecycle()
+    val loadResults by LoadCheck.results.collectAsStateWithLifecycle()
+    val checkingTransferIds by TransferCheck.inFlight.collectAsStateWithLifecycle()
+    var onlyPassing by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(transferResults.isEmpty()) {
+        if (transferResults.isEmpty()) onlyPassing = false
+    }
+
     fun matches(p: Profile) =
         (filter == null || p.outbound.protocol == filter) &&
-            (query.isBlank() || p.name.contains(query, true) || p.outbound.server.contains(query, true))
+            (query.isBlank() || p.name.contains(query, true) || p.outbound.server.contains(query, true)) &&
+            (!onlyPassing || transferResults[p.id] is TransferVerdict.Passed)
 
-    // Single select path for every row (manual, subscription, «Авто»): always
-    // persists the choice; when the tunnel is already up (or coming up) it also
-    // re-issues CoreManager.connect so the running core hot-reloads onto the
-    // new profile in place, no teardown, no extra tap. When inactive nothing
-    // connects: the selection just waits for the Home connect button. Mirrors
-    // HomeViewModel.select (this screen has no HomeViewModel instance).
     fun selectServer(id: String) {
         scope.launch {
             app.settings.setSelectedProfile(id)
@@ -304,56 +287,28 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         }
     }
 
-    // Single ping-all path (top bar, hero re-ping and the labelled button all
-    // share it). Bulk, servers excluded from the speed test are skipped; the
-    // per-row «Проверить пинг» (pingOne) still tests them on demand.
     var pinging by remember { mutableStateOf(false) }
     var pingJob by remember { mutableStateOf<Job?>(null) }
-    // While the tunnel is up the raw-socket probes (TCP/ICMP/UDP) run through it rather
-    // than past it (protect() is unreliable there), so a latency measured then is the
-    // proxy's RTT wearing the server's name. One guard here covers every caller, the
-    // explicit buttons and the automatic sweeps alike.
-    //
-    // «URL Test» is exempt: it dials over its own standalone core instance rather than
-    // those raw sockets, so it measures correctly whatever the VPN state, and its cost is
-    // bounded by UrlTestPinger's own concurrency limit.
     suspend fun pingProfiles(profiles: List<Profile>) {
         val currentSettings = app.settings.state.value
-        val isUrlTest = currentSettings.pingProtocol.equals(Pinger.URL_TEST_PROTOCOL, ignoreCase = true)
-        if (CoreManager.isActive && !isUrlTest) return
+        if (ServerPing.unavailableReason(context, currentSettings.pingProtocol) != null) return
         val targets = profiles.filterNot { it.excludedFromTest }
         if (targets.isEmpty()) return
         val byId = targets.associateBy { it.id }
         runPingBurst(
             ids = targets.map { it.id },
             measure = { id ->
-                val p = byId.getValue(id)
-                Pinger.measure(
-                    p.outbound.server,
-                    p.outbound.serverPort,
-                    currentSettings.pingProtocol,
-                    currentSettings.pingTimeoutMs,
-                    currentSettings.pingUrl,
-                    udpService = Pinger.isUdpService(p.outbound),
-                    protect = CoreManager.probeProtect,
-                    outbound = p.outbound,
-                    urlTestProbe = UrlTestPinger::measure,
-                )
+                ServerPing.measure(context, byId.getValue(id).outbound, currentSettings, id = id, manual = true)
             },
             publish = { app.profiles.updateLatencies(it) },
         )
-        // One disk flush for the whole sweep, not one per batch.
         app.profiles.persistLatencies()
     }
 
     fun pingAll() {
-        // Set the guard synchronously (not inside the launched coroutine, which the Main
-        // dispatcher runs on the next frame), so rapid taps before that frame can't each
-        // start a full parallel burst.
         if (pinging) return
-        val isUrlTest = settings.pingProtocol.equals(Pinger.URL_TEST_PROTOCOL, ignoreCase = true)
-        if (CoreManager.isActive && !isUrlTest) {
-            toast(tr("Пинг недоступен, пока активен VPN"))
+        ServerPing.unavailableReason(context, settings.pingProtocol)?.let {
+            toast(it)
             return
         }
         pinging = true
@@ -367,20 +322,12 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         }
     }
 
-    // A sweep over a long list takes a while, and until now the only way out was to wait
-    // it out: every entry point refused to start a second one, so a wrong protocol or
-    // timeout could not be corrected either. Cancelling leaves the results already
-    // published in place — they were written per batch, not at the end.
     fun cancelPingAll() {
         pingJob?.cancel()
         pingJob = null
         pinging = false
     }
 
-    // Per-group sweeps, keyed by whatever the caller calls a group: a subscription id or
-    // a folder id. Each keeps its own Job so one running sweep does not disable the button
-    // on a different card, and so a second tap on the same card stops that sweep — the
-    // one on a fifty-server provider is long enough that waiting it out is not an answer.
     val groupPingJobs = remember { mutableStateMapOf<String, Job>() }
     fun isGroupPinging(key: String) = groupPingJobs.containsKey(key)
 
@@ -389,9 +336,8 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
             it.cancel()
             return
         }
-        val isUrlTest = settings.pingProtocol.equals(Pinger.URL_TEST_PROTOCOL, ignoreCase = true)
-        if (CoreManager.isActive && !isUrlTest) {
-            toast(tr("Пинг недоступен, пока активен VPN"))
+        ServerPing.unavailableReason(context, settings.pingProtocol)?.let {
+            toast(it)
             return
         }
         if (profiles.isEmpty()) return
@@ -404,24 +350,55 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         }
     }
 
-    // Ping just one server (per-row context menu «Проверить пинг»).
     fun pingOne(p: Profile) {
-        val isUrlTest = settings.pingProtocol.equals(Pinger.URL_TEST_PROTOCOL, ignoreCase = true)
-        if (CoreManager.isActive && !isUrlTest) {
-            toast(tr("Пинг недоступен, пока активен VPN"))
+        ServerPing.unavailableReason(context, settings.pingProtocol)?.let {
+            toast(it)
             return
         }
         scope.launch {
-            val ms = Pinger.measure(
-                p.outbound.server, p.outbound.serverPort, settings.pingProtocol, settings.pingTimeoutMs, settings.pingUrl,
-                udpService = Pinger.isUdpService(p.outbound), protect = CoreManager.probeProtect,
-                outbound = p.outbound, urlTestProbe = UrlTestPinger::measure,
+            app.profiles.updateLatency(
+                p.id,
+                ServerPing.measure(context, p.outbound, settings, id = p.id, manual = true),
             )
-            app.profiles.updateLatency(p.id, ms)
         }
     }
 
-    // Copy a server's share-link (best-effort serializer; null = not representable).
+    var transferJob by remember { mutableStateOf<Job?>(null) }
+    fun toggleTransferCheck() {
+        transferJob?.let {
+            it.cancel()
+            transferJob = null
+            TransferCheck.clearInFlight()
+            return
+        }
+        val targets = app.profiles.state.value.profiles.filterNot { it.excludedFromTest }
+        if (targets.isEmpty()) return
+        val byId = targets.associateBy { it.id }
+        transferJob = scope.launch {
+            val self = coroutineContext[Job]
+            try {
+                TransferCheck.begin(byId.keys)
+                runPingBurst(
+                    ids = targets.map { it.id },
+                    maxConcurrency = MAX_CONCURRENT_TRANSFERS,
+                    measure = { id ->
+                        TransferCheck.checking(id) { UrlTestPinger.transfer(byId.getValue(id).outbound) }
+                    },
+                    publish = { TransferCheck.publish(it) },
+                )
+                val passed = TransferCheck.results.value.count { (id, verdict) ->
+                    id in byId && verdict is TransferVerdict.Passed
+                }
+                toast(tr("Передают данные: %d из %d").format(passed, targets.size))
+            } finally {
+                if (transferJob === self) {
+                    transferJob = null
+                    TransferCheck.clearInFlight()
+                }
+            }
+        }
+    }
+
     fun copyLink(p: Profile) {
         val link = ShareLinks.toShareLink(p)
         if (link != null) {
@@ -432,38 +409,24 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         }
     }
 
-    val manual = remember(bySub, filter, query, settings.serverSort) {
+    val passingKey = if (onlyPassing) transferResults else null
+    val manual = remember(bySub, filter, query, settings.serverSort, passingKey) {
         sortProfiles(bySub[null].orEmpty().filter { matches(it) }, settings.serverSort)
     }
-    // The AutoHero previews what the core's urltest will pick, excluded-from-
-    // test servers can never win the auto race, so they don't compete here.
-    // derivedStateOf so AutoHero only recomposes when the winning profile changes
-    // (not on every intermediate per-server latency write during the ping burst).
     val best by remember {
         derivedStateOf {
             store.profiles.filter { (it.latencyMs ?: -1) >= 0 && !it.excludedFromTest }.minByOrNull { it.latencyMs ?: Int.MAX_VALUE }
         }
     }
 
-    // Per-subscription view data, computed once per (grouping / filter / query /
-    // sort / subscriptions) change rather than inside each items{} lambda. Every
-    // per-server ping replaces store.profiles, so a sort left in the lambda re-runs
-    // once per subscription per result. [filter]/[query] are in the key because
-    // [matches] closes over them.
-    val subViews = remember(bySub, store.subscriptions, filter, query, settings.serverSort) {
+    val subViews = remember(bySub, store.subscriptions, filter, query, settings.serverSort, passingKey) {
         store.subscriptions.map { sub ->
             val slice = bySub[sub.id].orEmpty()
-            // Filtered + sorted view for the rows…
             val servers = sortProfiles(slice.filter { matches(it) }, settings.serverSort)
-            // …but count the full subscription, not the filtered/searched view,
-            // a filter must not make the meta line lie ("1 серверов" of 20).
             SubView(sub = sub, servers = servers, totalCount = slice.size)
         }
     }
 
-    // Split once, in store order, so a subscription appears under exactly one header.
-    // A folderId pointing at a folder that no longer exists reads as "loose" rather than
-    // vanishing: the row has to stay reachable whatever the store says.
     val folderIds = remember(store.folders) { store.folders.map { it.id }.toSet() }
     val folderViews = remember(subViews, store.folders, folderIds) {
         store.folders
@@ -474,11 +437,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         subViews.filter { it.sub.folderId.isEmpty() || it.sub.folderId !in folderIds }
     }
 
-    // Auto-ping on open (Settings.pingOnLaunch = "re-ping servers on app start").
-    // Keyed on Unit so it runs every time the screen is entered, and re-tests
-    // both untested (null), and previously-unreachable (-1) servers, a server
-    // that timed out last time gets another chance without the manual button.
-    // Automatic, so excluded-from-test servers are skipped.
     LaunchedEffect(Unit) {
         if (!settings.pingOnLaunch) return@LaunchedEffect
         val targets = app.profiles.state.value.profiles
@@ -487,18 +445,10 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         pingProfiles(targets)
     }
 
-    // Read in composition, not inside the LazyColumn content builder below. The builder
-    // would track it correctly either way, but every other input to that list arrives as a
-    // plain capture and one that did not would be the odd one out to debug.
     val showBanner = LeanOptions.showBannerBlock
-    // The rows animate the meter of whichever server is being measured right now.
     val pingingIds by PingState.inFlight.collectAsStateWithLifecycle()
 
     Scaffold(
-        // The canvas is «Фон приложения» now, so the container is transparent and the
-        // modifier under it paints, flat (today), vignette, gradient or grain. The top
-        // bar goes transparent for the same reason: an opaque slab would cut the texture
-        // off at the status bar.
         modifier = Modifier.leanBackground(),
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -509,12 +459,8 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                         LeanIconImage(LeanIcon.Back, tint = LeanColors.TextPrimary, modifier = Modifier.size(22.dp))
                     }
                 },
-                // No fontWeight override: titleLarge is already Bold on the brand face,
-                // and an inline weight would silently outrank «Жирность».
                 title = { Text(tr("Серверы")) },
                 actions = {
-                    // Sort lives in the in-body SortChipsRow (more discoverable);
-                    // the top bar keeps only the ping-all refresh action.
                     IconButton(onClick = { if (pinging) cancelPingAll() else pingAll() }) {
                         if (pinging) {
                             Icon(
@@ -539,19 +485,11 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         },
     ) { padding ->
         LazyColumn(
-            // No stretch at the ends, see HomeScreen.
             overscrollEffect = null,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            // Moved here from Home (owner's call): the promo talks about taking out
-            // a subscription, and subscriptions are managed on this screen, on Home
-            // it only crowded the connect button.
-            //
-            // «Блоки на главном → Баннер Telegram» drops the item, not just the banner.
-            // The banner self-gates as well, but a self-gated banner would leave this
-            // spacer behind as an orphan gap that reads as a layout bug.
             if (showBanner) {
                 item(key = "telegram-promo", contentType = "promo") {
                     TelegramPromoBanner(onClick = { context.openUrl(TELEGRAM_BOT_URL) })
@@ -559,31 +497,8 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                 }
             }
 
-            // First on the screen: someone whose panel answered with a placeholder
-            // server is looking at the top of this list, not scrolling past the search
-            // and the sort chips to find out why.
-            if (!settings.sendHwid && !settings.hwidHintHidden) {
-                item(key = "hwid-hint", contentType = "hint") {
-                    HwidHintCard(
-                        onEnable = {
-                            scope.launch {
-                                app.settings.setSendHwid(true)
-                                store.subscriptions.forEach { s ->
-                                    runCatching { app.profiles.updateSubscription(s.id) }
-                                }
-                            }
-                            toast(tr("Готово. Выключить можно в «Провайдер и пинг»."))
-                        },
-                        onDismiss = { scope.launch { app.settings.setHwidHintHidden(true) } },
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
+            item(key = "hwid-hint", contentType = "hint") { SubscriptionHwidHint(showGeneralHint = true) }
 
-            // Search / filter pills / sort split into independently-keyed items
-            // so a keystroke (query change) only recomposes the search field,
-            // not the protocol-pill row or sort chips, and so inserting the
-            // subscription items below never re-creates these header widgets.
             item(key = "search", contentType = "search") {
                 OutlinedTextField(
                     value = query,
@@ -614,19 +529,22 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilterPill(tr("Все"), filter == null) { filter = null }
+                    FilterPill(tr("Все"), filter == null && !onlyPassing) {
+                        filter = null
+                        onlyPassing = false
+                    }
+                    if (transferResults.isNotEmpty()) {
+                        FilterPill(tr("Передают данные"), onlyPassing) { onlyPassing = !onlyPassing }
+                    }
                     protocols.forEach { proto -> FilterPill(proto, filter == proto) { filter = proto } }
                 }
             }
             item(key = "sort-chips", contentType = "sort") {
-                // Visible, labelled sort control in the list body, the single
-                // discoverable Settings.serverSort selector.
                 SortChipsRow(current = settings.serverSort) { mode ->
                     scope.launch { app.settings.setServerSort(mode) }
                 }
             }
 
-            // Auto / fastest hero
             item(key = "auto-hero", contentType = "hero") {
                 AutoHero(
                     selected = selectedId == CoreManager.AUTO_PROFILE_ID,
@@ -638,7 +556,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                 Spacer(Modifier.height(14.dp))
             }
 
-            // Labelled ping-all action (Incy's explicit "Ping" button convention)
             item(key = "ping-all", contentType = "ping-button") {
                 FilledTonalButton(
                     onClick = { if (pinging) cancelPingAll() else pingAll() },
@@ -650,24 +567,21 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (pinging) tr("Отменить проверку") else tr("Проверить пинг"))
                 }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = ::toggleTransferCheck,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    contentPadding = PaddingValues(vertical = 11.dp),
+                ) {
+                    Text(if (transferJob != null) tr("Остановить проверку передачи") else tr("Проверить передачу"))
+                }
                 Spacer(Modifier.height(14.dp))
             }
 
-            // Subscriptions, flattened into the outer LazyColumn so the rows
-            // virtualize. Each subscription emits: (a) one header item (the
-            // SubscriptionCard chrome), (b) when expanded, its servers as their
-            // own lazy items (so only on-screen rows compose, not all 50 at
-            // once inside a single item), then (c) a trailing spacer item.
-            //
-            // A folder emits the same three-part shape for each subscription filed in it,
-            // which is why this is one function called from both places rather than the
-            // block copied twice.
             fun LazyListScope.subscriptionItems(view: SubView) {
                 val sub = view.sub
                 item(key = "sub-${sub.id}", contentType = "subscription") {
-                    // Provider description when present; otherwise the full
-                    // count. Computed here (not in the memo), so it tracks an
-                    // I18n.lang flip: the heavy sort stays memoized above.
                     val metaLine = sub.description.ifBlank { tr("%d серверов").format(view.totalCount) }
                     SubscriptionCard(
                         modifier = Modifier.animateItem(),
@@ -675,17 +589,10 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                         meta = metaLine,
                         expanded = isSubExpanded(sub.id),
                         onToggleExpanded = { toggleSub(sub.id) },
-                        // Card-level selection cue: this sub hosts the selected
-                        // server. Computed against the full subscription slice
-                        // (bySub), not the filtered/searched view.servers, a
-                        // protocol filter or search query that hides the selected
-                        // server must not drop the card's active outline.
                         active = selectedId != null && bySub[sub.id].orEmpty().any { it.id == selectedId },
                         isEmpty = view.totalCount == 0,
-                        // Never fetched successfully: the card says so instead of the
-                        // bare "no servers", which reads as the app losing them.
                         fetchFailed = view.totalCount == 0 && sub.lastUpdated == 0L,
-                        announce = sub.announce,
+                        announce = if (settings.subscriptionNotes) sub.announce else "",
                         refreshing = refreshingSubs[sub.id] == true,
                         pinging = isGroupPinging(sub.id),
                         onPing = { toggleGroupPing(sub.id, bySub[sub.id].orEmpty()) },
@@ -727,9 +634,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                         },
                         onDelete = { deleteSub = sub },
                             onMoveToFolder = { moveSubTarget = sub },
-                        // Whole-subscription exclusion. True only when every server in
-                        // it is excluded, so a subscription with a few hand-excluded
-                        // servers still reads as taking part, which it does.
                         excludedFromTest = bySub[sub.id].orEmpty()
                             .let { it.isNotEmpty() && it.all(Profile::excludedFromTest) },
                         onToggleExcludedFromTest = {
@@ -748,14 +652,7 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                         },
                     )
                 }
-                // Server rows as their own lazy items, only when expanded, so
-                // a collapsed sub contributes zero row compositions and an
-                // expanded one only composes the rows currently on screen.
                 if (isSubExpanded(sub.id)) {
-                    // Section-scoped key, for the same reason the Home list needs
-                    // one: every section is flattened into this single LazyColumn,
-                    // so a key only has to be unique per section to look right and
-                    // must be unique per list to not throw.
                     items(
                         view.servers,
                         key = { "sub-${sub.id}/${it.id}" },
@@ -773,17 +670,14 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                             onToggleExcludeFromTest = { scope.launch { app.profiles.setExcludedFromTest(p.id, !p.excludedFromTest) } },
                             onEditAwg = { awgTarget = p },
                             liveDelayMs = liveDelays[p.id],
+                            transfer = transferResults[p.id],
+                            checkingTransfer = p.id in checkingTransferIds,
+                            load = loadResults[p.id],
                         )
                     }
                 }
                 item(key = "sub-gap-${sub.id}", contentType = "gap") {
-                    // When expanded, a bottom-rounded surfaceContainer strip
-                    // closes the grouped card (header top-rounded + rows on
-                    // surface + this footer = one continuous card).
                     if (isSubExpanded(sub.id)) {
-                        // LeanCorner.CardBottom, not a 22dp literal: it has to stay
-                        // the exact mirror of the header's CardTop, and the pair used
-                        // to be the only radii in the app that ignored the ladder.
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -804,9 +698,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     )
                 }
 
-                // Folders first, then whatever was never filed. A folder that is empty
-                // still draws: it is the thing the user just made, and a control that
-                // leaves no trace until it is used reads as broken.
                 folderViews.forEach { fv ->
                     item(key = "folder-${fv.folder.id}", contentType = "folder") {
                         FolderCard(
@@ -845,9 +736,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                 Spacer(Modifier.height(6.dp))
             }
 
-            // Only once there is something to file. A folder with nothing to put in it is
-            // an empty box, and offering one before the first subscription exists teaches
-            // the wrong order of operations.
             if (store.subscriptions.isNotEmpty()) {
                 item(key = "add-folder", contentType = "add-row") {
                     AddRow(tr("Создать папку")) {
@@ -858,7 +746,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                 }
             }
 
-            // Manual servers
             item(key = "manual-label", contentType = "label") { SectionLabel(tr("Свои серверы")) }
             if (manual.isEmpty()) {
                 item(key = "manual-empty", contentType = "empty") {
@@ -871,9 +758,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     }
                 }
             } else {
-                // Standalone (Card) rows, a different shape from the nested
-                // subscription rows, so a distinct contentType keeps the lazy
-                // layout from trying to reuse a nested row's composition here.
                 items(manual, key = { "manual/${it.id}" }, contentType = { "manual-server" }) { p ->
                     ServerRow(
                         probing = p.id in pingingIds,
@@ -888,9 +772,10 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                         onToggleExcludeFromTest = { scope.launch { app.profiles.setExcludedFromTest(p.id, !p.excludedFromTest) } },
                         onEditAwg = { awgTarget = p },
                         liveDelayMs = liveDelays[p.id],
+                        transfer = transferResults[p.id],
+                        checkingTransfer = p.id in checkingTransferIds,
+                        load = loadResults[p.id],
                     )
-                    // «Строки списка» tunes the gap between standalone rows apart from
-                    // the settings screens, people want this list denser than those.
                     Spacer(Modifier.height(LeanMetrics.serverRowGap))
                 }
             }
@@ -901,14 +786,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     showAddServer = true
                 }
                 Spacer(Modifier.height(6.dp))
-                // WireGuard/AmneziaWG «.conf», plus the helper protocols' own config
-                // files (mieru JSON, naive JSON, a mihomo YAML with mieru proxies).
-                // Everything is parsed by content, so the picker only has to let the
-                // file through, «.conf» has no registered MIME type at all, hence the
-                // broad set.
-                // olcRTC gets its own entry: it has no host:port to type, so the
-                // generic sheet above has no shape for it, a room, a shared key, a
-                // provider and a transport instead.
                 AddRow(tr("Создать сервер olcRTC")) { onNavigate(Routes.OLCRTC_NEW) }
                 Spacer(Modifier.height(6.dp))
                 AddRow(tr("Импорт из файла (.conf, .json, .yaml)")) {
@@ -943,14 +820,12 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     } finally {
                         addSubBusy = false
                     }
-                    // addSubscription saves the URL before it fetches, so a failure has
-                    // still added the subscription. Keeping the dialog open used to hide
-                    // that: the user closed it believing nothing happened, and found a
-                    // subscription there anyway. Say what actually happened and close.
                     showAddSub = false
                     addSubError = false
                     if (result.isSuccess) {
                         toast(tr("Добавлено серверов: %d").format(result.getOrDefault(0)))
+                    } else if (result.exceptionOrNull() is SubscriptionHwidRequired) {
+                        offerHwidRetry(url)
                     } else {
                         toast(tr("Не удалось получить подписку — добавили её, попробуйте обновить"))
                     }
@@ -966,9 +841,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                 showAddServer = false
                 addServerError = false
             },
-            // importFromText returns the count of recognized links; 0 means
-            // nothing was parsed, keep the dialog open with an inline error
-            // instead of silently closing on garbage input.
             busy = addServerBusy,
             onConfirm = { text ->
                 if (text.isBlank() || addServerBusy) return@AddServerDialog
@@ -991,16 +863,8 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         )
     }
 
-    // «Изменить», rename and/or re-point a subscription. The repo call is
-    // atomic: a failed fetch of the new URL changes nothing, and the dialog
-    // stays open with an inline error.
     editSub?.let { sub ->
         EditSubscriptionDialog(
-            // A blank-named sub is persisted with name == url (addSubscription's
-            // ifBlank { url } fallback). The card renders sub.displayName (which
-            // hides the URL), but the raw sub.name is the URL, so show an empty
-            // field instead of prefilling the URL as the name. The onConfirm
-            // trim/ifBlank path re-derives name == url correctly on save.
             initialName = if (sub.name == sub.url) "" else sub.name,
             initialUrl = sub.url,
             error = editSubError,
@@ -1015,12 +879,13 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     if (result.isSuccess) {
                         editSub = null
                         editSubError = false
-                        // Ping-on-update also applies when the URL was re-pointed
-                        // (the sub's profiles were replaced from the new source).
-                        // Automatic, excluded-from-test servers skipped.
                         if (urlChanged && app.settings.state.value.pingOnUpdate) {
                             pingProfiles(app.profiles.state.value.profiles.filter { it.subscriptionId == sub.id })
                         }
+                    } else if (result.exceptionOrNull() is SubscriptionHwidRequired) {
+                        editSub = null
+                        editSubError = false
+                        offerHwidRetry(url.trim())
                     } else {
                         editSubError = true
                     }
@@ -1029,7 +894,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         )
     }
 
-    // «Удалить», confirm before dropping the subscription and its servers.
     deleteSub?.let { sub ->
         AlertDialog(
             onDismissRequest = { deleteSub = null },
@@ -1052,8 +916,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         )
     }
 
-    // «Переименовать», durable for manual servers; best-effort for
-    // subscription servers (the next refresh restores the provider name).
     if (showAddFolder) {
         FolderNameDialog(
             title = tr("Новая папка"),
@@ -1078,8 +940,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         )
     }
 
-    // Says what survives, because "Удалить папку" on its own reads as though the
-    // subscriptions inside go with it.
     deleteFolderTarget?.let { folder ->
         AlertDialog(
             onDismissRequest = { deleteFolderTarget = null },
@@ -1127,8 +987,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         )
     }
 
-    // «Настроить AmneziaWG», toggle the awg endpoint / edit obfuscation params on a
-    // WireGuard profile. Applied live when this profile is the active tunnel.
     awgTarget?.let { p ->
         val wg = p.outbound as? com.th3web.lean.data.model.Outbound.WireGuard
         if (wg == null) {
@@ -1141,9 +999,6 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                     awgTarget = null
                     scope.launch {
                         app.profiles.setAwgParams(p.id, params)
-                        // restart = true: this profile is the live tunnel and the point of
-                        // the dialog is to apply the change now. Without it the coordinator
-                        // treats "connect to what you are already on" as a no-op.
                         if (CoreManager.isActive && selectedId == p.id) {
                             CoreManager.connect(app, p.id, restart = true)
                         }
@@ -1154,38 +1009,22 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     }
 }
 
-/**
- * Pre-computed per-subscription view data (memoized at screen scope), so the
- * filtered/sorted [servers] list and the full [totalCount] are derived once per
- * store/filter/sort change instead of inside each lazy item on every
- * recomposition. The screen indexes this when emitting the flattened rows. (The
- * meta-line string is formatted at the call site so it tracks an I18n.lang flip.)
- */
 private data class SubView(
     val sub: Subscription,
     val servers: List<Profile>,
     val totalCount: Int,
 )
 
-/** A folder and the subscriptions filed in it, already in display order. */
 private data class FolderView(
     val folder: Folder,
     val subs: List<SubView>,
 )
 
-/**
- * Sort modes mirror Incy's `server_sort_order`: default (store order) | ping |
- * name. Favorites-first is the first comparator tier in "default" and "name",
- * starred servers float to the top, then the mode's own ordering applies within
- * each tier (the sort is stable, so "default" keeps store order inside tiers).
- * "ping" is the exception: it sorts strictly by latency (untested/unreachable
- * last), a favourited slow server must not outrank a faster non-favourite.
- */
 private fun sortProfiles(list: List<Profile>, mode: String): List<Profile> {
     val fav = compareByDescending<Profile> { it.favorite }
     return when (mode) {
         "ping" -> list.sortedWith(
-            compareBy<Profile> { it.latencyMs == null || it.latencyMs < 0 } // untested/unreachable last
+            compareBy<Profile> { it.latencyMs == null || it.latencyMs < 0 }
                 .thenBy { it.latencyMs ?: Int.MAX_VALUE },
         )
         "name" -> list.sortedWith(fav.thenBy { it.name.lowercase() })
@@ -1193,13 +1032,6 @@ private fun sortProfiles(list: List<Profile>, mode: String): List<Profile> {
     }
 }
 
-/**
- * In-body sort selector: a Sort icon + one MD3 FilterChip per mode
- * («По умолчанию» · «По пингу» · «По имени»). The single sort control (the
- * duplicate top-bar dropdown was removed), writes the persisted
- * Settings.serverSort, and [sortProfiles] does the actual ordering (ping =
- * latency ascending, untested last).
- */
 @Composable
 private fun SortChipsRow(current: String, onSelect: (String) -> Unit) {
     Row(
@@ -1238,8 +1070,6 @@ private fun AddServerDialog(
     val clipboard = rememberLeanClipboard()
     AlertDialog(
         onDismissRequest = onDismiss,
-        // Dressed in the app's own tokens rather than Material's defaults: a stock M3
-        // container at a stock radius reads as a dialog from another app.
         containerColor = LeanColors.Surface,
         titleContentColor = LeanColors.TextPrimary,
         textContentColor = LeanColors.TextSecondary,
@@ -1252,8 +1082,6 @@ private fun AddServerDialog(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(6.dp))
-                // The scheme list belongs here, not in the sentence: it is a reference a
-                // user scans, and inside the paragraph it made a wall of punctuation.
                 Text(
                     SUPPORTED_LINK_SCHEMES,
                     style = MaterialTheme.typography.labelSmall,
@@ -1277,7 +1105,6 @@ private fun AddServerDialog(
                     ),
                 )
                 Spacer(Modifier.height(10.dp))
-                // One-tap clipboard import.
                 OutlinedButton(
                     onClick = { clipboard.paste { pasted -> text = pasted } },
                     modifier = Modifier.fillMaxWidth(),
@@ -1311,7 +1138,6 @@ private fun AddServerDialog(
     )
 }
 
-/** Quiet MD3 section caption, primary-tinted label (accent-budget structure moment). */
 @Composable
 private fun SectionLabel(text: String) {
     Text(
@@ -1322,13 +1148,6 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/**
- * A section label with one action parked at its right edge.
- *
- * The label keeps its own padding rather than taking the Row's, so it sits exactly where
- * a plain [SectionLabel] does and the two read as one heading style. [collapsed] flips the
- * chevron, so the control says which way it will move the list.
- */
 @Composable
 private fun SectionLabelWithCollapse(text: String, collapsed: Boolean, onToggle: () -> Unit) {
     Row(
@@ -1364,13 +1183,6 @@ private fun AutoHero(
     val scheme = MaterialTheme.colorScheme
     val container by animateColorAsState(
         targetValue = if (selected) scheme.secondaryContainer else LeanColors.Surface,
-        // The fourth and last of the app's crossfaded colours (the other three are the
-        // connect hero's). «Плавные переходы цвета → выкл» snaps them, which is what makes
-        // the rest of the UI (which has always snapped) stop looking out of step.
-        //
-        // Gated on «Анимации» as well, in the shape the hero uses: `off` must mean
-        // every tween in the app collapses to snap(), and one survivor on another screen is
-        // how a motion setting ends up looking half-implemented.
         animationSpec = if (motionAllowed() && LeanOptions.colorCrossfade) {
             LeanMotion.tween<Color>(200)
         } else {
@@ -1381,10 +1193,6 @@ private fun AutoHero(
     val autoShape = MaterialTheme.shapes.medium
     Card(
         onClick = onSelect,
-        // Glass like the server rows below it: this tile was the last opaque slab on the
-        // screen. The Card's own fill goes transparent so it does not cover the backdrop
-        // the glass just drew; leanGlass falls back to exactly [container] when there is
-        // no wallpaper, so the selected/unselected crossfade is unchanged.
         modifier = Modifier.fillMaxWidth().leanGlass(autoShape, container),
         shape = autoShape,
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -1410,10 +1218,6 @@ private fun AutoHero(
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    // "По последнему пингу", not "сейчас быстрейший": this is the
-                    // local TCP-connect winner. The core re-tests via its own
-                    // urltest (HTTP through the proxy) at connect time and may
-                    // land on a different node, see the subtitle below.
                     bestName?.let { tr("Быстрейший по пингу: %s").format(it) } ?: tr("Нет данных о пинге"),
                     color = LeanColors.TextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
@@ -1438,8 +1242,6 @@ private fun AddRow(label: String, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        // null, not a zero-width stroke, OutlinedButton feeds it straight to
-        // Modifier.border, which still installs a draw node at 0dp.
         border = if (outline > 0.dp) BorderStroke(outline, MaterialTheme.colorScheme.outline) else null,
         colors = ButtonDefaults.outlinedButtonColors(contentColor = LeanColors.TextSecondary),
         contentPadding = PaddingValues(vertical = 13.dp),
@@ -1462,9 +1264,6 @@ private fun AddSubscriptionDialog(
     val clipboard = rememberLeanClipboard()
     val scheme = MaterialTheme.colorScheme
 
-    // The link is the only thing that matters, so it comes first and gets the focus.
-    // Name was on top before, which asked the user to invent one for a provider they had
-    // not added yet — and almost every subscription carries its own title anyway.
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -1489,9 +1288,6 @@ private fun AddSubscriptionDialog(
                     placeholder = { Text("https://…", color = LeanColors.TextTertiary) },
                     shape = LeanCorner.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    // Paste lives inside the field instead of taking a full-width button
-                    // of its own: it acts on this field, and the old button said so only
-                    // by sitting near it.
                     trailingIcon = {
                         IconButton(
                             onClick = { clipboard.paste { pasted -> url = pasted.trim() } },
@@ -1526,8 +1322,6 @@ private fun AddSubscriptionDialog(
                     shape = LeanCorner.Input,
                 )
 
-                // A fetch over a slow link takes seconds, and a dialog that only greys
-                // its button out during them reads as having ignored the tap.
                 if (busy) {
                     Spacer(Modifier.height(14.dp))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -1565,12 +1359,6 @@ private fun AddSubscriptionDialog(
     )
 }
 
-/**
- * Clone of [AddSubscriptionDialog], prefilled, «Изменить» from the sub-level
- * ⋮ menu. Same URL → rename only (no network); new URL → atomic re-fetch in
- * the repo. [error] keeps the dialog open with an inline message when the new
- * URL could not be fetched (nothing was changed).
- */
 @Composable
 private fun EditSubscriptionDialog(
     initialName: String,
@@ -1618,8 +1406,6 @@ private fun EditSubscriptionDialog(
     )
 }
 
-/** «Переименовать» from the per-server context menu. Blank input = no-op in the repo. */
-/** Create or rename a folder. One dialog for both, only the title differs. */
 @Composable
 private fun FolderNameDialog(
     title: String,
@@ -1650,13 +1436,6 @@ private fun FolderNameDialog(
     )
 }
 
-/**
- * Pick the folder a subscription belongs to.
- *
- * «Без папки» is an entry rather than a separate menu action, because taking something
- * out of a folder is the same decision as putting it in another one. The current folder
- * is marked, so the list also answers "where is this one now".
- */
 @Composable
 private fun MoveToFolderDialog(
     folders: List<Folder>,
@@ -1726,14 +1505,6 @@ private fun RenameServerDialog(
     )
 }
 
-/**
- * «Настроить AmneziaWG», turns the awg endpoint on/off for a WireGuard profile and
- * edits its obfuscation. Junk (Jc/Jmin/Jmax) is client-side only and masks the WG
- * handshake from DPI against any server; S1/S2 and the H1-H4 magic headers must match
- * the server. Switch off => null => plain wireguard. Switch on with blank fields =>
- * AmneziaParams() => awg endpoint with no obfuscation. S3/S4 and I1-I5 (rarely edited
- * by hand) are preserved from the existing config.
- */
 @Composable
 private fun AwgTuneDialog(
     initial: com.th3web.lean.data.model.AmneziaParams?,
@@ -1808,7 +1579,6 @@ private fun AwgTuneDialog(
     )
 }
 
-/** One labelled field in [AwgTuneDialog]; blank => the knob is omitted from the config. */
 @Composable
 private fun AwgField(label: String, value: String, onValueChange: (String) -> Unit) {
     OutlinedTextField(
@@ -1830,22 +1600,11 @@ private fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
-/**
- * Every scheme [com.th3web.lean.data.parse.ShareLinks] accepts, as a scannable line.
- *
- * Kept beside the dialog that shows it so the two cannot drift: a scheme added to the
- * parser but missing here is a format users are never told works.
- */
 private const val SUPPORTED_LINK_SCHEMES =
     "vless · vmess · trojan · ss · hysteria2 · tuic · naive · mieru · olcrtc"
 
-/**
- * A folder header: a name, how many subscriptions are inside, and a menu.
- *
- * Deliberately lighter than [SubscriptionCard] — flat, no traffic strip, no glass. A
- * folder is a divider the user drew, and drawing it as loudly as the things it contains
- * would make the list read as two levels of the same thing.
- */
+private const val MAX_CONCURRENT_TRANSFERS = 3
+
 @Composable
 private fun FolderCard(
     modifier: Modifier = Modifier,
@@ -1882,7 +1641,6 @@ private fun FolderCard(
                 color = LeanColors.TextSecondary,
             )
         }
-        // Pings every server of every subscription inside, and stops on a second tap.
         IconButton(onClick = onPing) {
             PingGlyph(pinging)
         }
@@ -1901,7 +1659,6 @@ private fun FolderCard(
                 )
             }
         }
-        // Animated, so the header shows the list moving rather than snapping.
         val chevron by animateFloatAsState(
             targetValue = if (expanded) 90f else -90f,
             animationSpec = LeanMotion.tween(200),
@@ -1912,61 +1669,5 @@ private fun FolderCard(
             tint = LeanColors.TextTertiary,
             modifier = Modifier.size(16.dp).rotate(chevron),
         )
-    }
-}
-
-/**
- * The one place the device id is offered, and the only warning on this screen.
- *
- * Lean sends no hardware id, phone model or Android version to a subscription host
- * unless asked to. Some panels only hand out the real list to a device they recognise,
- * and what arrives instead is a single server called "App not supported" — which reads
- * as Lean being broken. Detecting that placeholder is guesswork (every panel words it
- * differently, in whatever language), so the notice simply states the case and quotes
- * the wording people see. Error colours because it explains a fault, not a feature.
- */
-@Composable
-private fun HwidHintCard(onEnable: () -> Unit, onDismiss: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(LeanCorner.Card)
-            .background(scheme.errorContainer)
-            .border(1.dp, scheme.error, LeanCorner.Card)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Text(
-            tr("В подписке «Приложение не поддерживается»?"),
-            style = LeanType.rowTitle,
-            color = scheme.onErrorContainer,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            tr("Если вместо серверов пришёл один с надписью «App not supported» или " +
-                "«Приложение не поддерживается» — панель не узнала устройство. Включите " +
-                "отправку HWID: Lean отправит ей идентификатор устройства, модель " +
-                "телефона и версию Android."),
-            style = LeanType.meta,
-            color = scheme.onErrorContainer,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = onEnable,
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = scheme.error,
-                    contentColor = scheme.onError,
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Text(tr("Включить HWID и обновить"), style = LeanType.meta)
-            }
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = onDismiss) {
-                Text(tr("Не надо"), style = LeanType.meta, color = scheme.onErrorContainer)
-            }
-        }
     }
 }

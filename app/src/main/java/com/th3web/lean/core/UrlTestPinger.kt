@@ -1,6 +1,7 @@
 package com.th3web.lean.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -11,67 +12,28 @@ import com.th3web.lean.core.engine.NekoBox
 import com.th3web.lean.core.plugin.PluginSession
 import com.th3web.lean.core.plugin.XrayUrlTest
 import com.th3web.lean.data.model.Outbound
+import com.th3web.lean.data.net.ConnectionChecker
+import com.th3web.lean.data.net.Http
+import com.th3web.lean.data.net.LoadCheck
+import com.th3web.lean.data.net.LoadReading
 import com.th3web.lean.data.net.Pinger
+import com.th3web.lean.data.net.TransferCheck
+import com.th3web.lean.data.net.TransferVerdict
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URL
 
-/**
- * The «URL Test» ping type, named after NekoBox's own per-profile connectivity
- * test (`add_profile_menu.xml`'s "URL Test" action, `TestInstance.doTest`): boots a
- * throwaway, headless sing-box instance for just this one outbound (see
- * [SingBoxConfig.buildUrlTestJson], no TUN, no other inbound), and times a real
- * HTTP round trip through its actual protocol handshake (TLS/Reality/VMess/etc.),
- * the same number NekoBox reports. Unlike TCP/ICMP this proves the server really
- * works end to end, not just that its port answers a SYN.
- *
- * Heavier than the raw-socket probes, booting a mini core per call is
- * real work, so every call goes through [concurrencyGate], a fixed-size semaphore
- * bounding how many instances run at once regardless of how many callers are
- * probing in parallel. Mirrors NekoBox's own worker-pool test loop
- * (`DataStore.connectionTestConcurrent`, defaulting to 5, matched here) without
- * needing every bulk call-site to manage a worker pool itself: a burst of N
- * `async { UrlTestPinger.measure(...) } .awaitAll()` calls is automatically
- * throttled to [MAX_CONCURRENT] simultaneous native instances.
- */
 object UrlTestPinger {
-
-    /** WireGuard/AmneziaWG has no "outbound" form in sing-box (it's an "endpoint"),
-     * so there is no protocol-level test to run, callers keep using the existing
-     * TCP/UDP probe for those instead of calling [measure]. Delegates to
-     * [Pinger.supportsUrlTest] so this and [Pinger.measure]'s own dispatch guard can
-     * never drift apart (they did once: the dispatch called the probe for WireGuard
-     * anyway, and the -1 it can only ever return made every WG row look dead). */
     fun supports(outbound: Outbound): Boolean = Pinger.supportsUrlTest(outbound)
 
-    /**
-     * Measured RTT in ms; -1 when the test RAN and the server failed it; and null when
-     * the test could not run at all.
-     *
-     * That third case is what this is about. Reporting "could not build or start a core instance"
-     * as -1 makes a perfectly healthy server render as unreachable, which is
-     * what shipping URL Test as the default did: every row showed a dash, and the ping
-     * looked broken rather than the probe. A null lets the caller fall back to the raw
-     * socket probe and show a real number instead of a lie about the server.
-     *
-     * Never throws.
-     */
     suspend fun measure(outbound: Outbound, pingUrl: String, timeoutMs: Int): Int? {
         if (pingUrl.isBlank()) return null
-        // The one protocol measured outside the core. An XHTTP node has no sing-box
-        // outbound to build a probe config from, so a headless instance cannot test it,
-        // Xray does, in its own process. Everything about the result is the same: ms, -1
-        // for a node that failed, null for a probe that could not run.
         if (outbound is Outbound.Vless && PluginSession.needsXray(outbound)) {
             return XrayUrlTest.measure(LeanApp.instance, outbound, pingUrl, timeoutMs)
         }
         if (!supports(outbound)) return null
-        // Two gates, and the outer one only matters while a tunnel is up.
-        //
-        // Five throwaway cores at once is fine on an idle app. It is not fine beside a
-        // running tunnel: the probe instances and the live core share this process and the
-        // one Go heap, a sixty-server sweep boots sixty of them, and the peak is what the
-        // system's low-memory killer reads. A kill there does not look like a failed ping,
-        // it looks like the VPN switching itself off — which is exactly how it was
-        // reported. Halving the peak costs a slower sweep in the one case where the sweep
-        // is not what the user is waiting for.
+        if (!awaitCoreIdle()) return null
         return if (CoreManager.isActive) {
             tunnelGate.withPermit {
                 concurrencyGate.withPermit { measureUnbounded(outbound, pingUrl, timeoutMs) }
@@ -81,30 +43,58 @@ object UrlTestPinger {
         }
     }
 
-    private suspend fun measureUnbounded(outbound: Outbound, pingUrl: String, timeoutMs: Int): Int? {
+    private suspend fun measureUnbounded(outbound: Outbound, pingUrl: String, timeoutMs: Int): Int? =
+        tracked { measureInstance(outbound, pingUrl, timeoutMs) }
+
+    suspend fun transfer(outbound: Outbound, timeoutMs: Int = TRANSFER_TIMEOUT_MS): TransferVerdict {
+        if (outbound is Outbound.Vless && PluginSession.needsXray(outbound)) return TransferVerdict.Unchecked
+        if (!supports(outbound)) return TransferVerdict.Unchecked
+        if (!awaitCoreIdle()) return TransferVerdict.Unchecked
+        return if (CoreManager.isActive) {
+            tunnelGate.withPermit {
+                concurrencyGate.withPermit { tracked { transferInstance(outbound, timeoutMs) } }
+            }
+        } else {
+            concurrencyGate.withPermit { tracked { transferInstance(outbound, timeoutMs) } }
+        }
+    }
+
+    suspend fun load(outbound: Outbound, timeoutMs: Int = LOAD_PROBE_TIMEOUT_MS): LoadReading? {
+        if (outbound is Outbound.Vless && PluginSession.needsXray(outbound)) return null
+        if (!supports(outbound)) return null
+        if (!awaitCoreIdle()) return null
+        return loadGate.withPermit {
+            if (CoreManager.isActive) {
+                tunnelGate.withPermit {
+                    concurrencyGate.withPermit { tracked { loadInstance(outbound, timeoutMs) } }
+                }
+            } else {
+                concurrencyGate.withPermit { tracked { loadInstance(outbound, timeoutMs) } }
+            }
+        }
+    }
+
+    private fun coreBusy(): Boolean = CoreManager.state.value.let {
+        it == VpnState.Connecting || it == VpnState.Stopping
+    }
+
+    private suspend fun awaitCoreIdle(): Boolean {
+        if (!coreBusy()) return true
+        return withTimeoutOrNull(CORE_BUSY_WAIT_MS) {
+            while (coreBusy()) delay(CORE_BUSY_POLL_MS)
+            true
+        } ?: false
+    }
+
+    private suspend fun <T> tracked(block: suspend () -> T): T {
         inFlight.incrementAndGet()
         try {
-            return measureInstance(outbound, pingUrl, timeoutMs)
+            return block()
         } finally {
-            // The last probe of a sweep hands the Go heap back to the OS. Go keeps freed
-            // pages for itself, so sixty probe instances leave the process holding their
-            // peak footprint for the rest of its life — next to a live tunnel that is a
-            // process the system kills, and a tunnel the user sees drop for no reason.
-            // Once per sweep, not once per probe: FreeOSMemory stops the world.
             if (inFlight.decrementAndGet() == 0) releaseProbeMemory()
         }
     }
 
-    /**
-     * Returns the Go runtime's unused pages to the OS. Safe to call with a tunnel
-     * running: it frees what nothing references and does not touch the live instance.
-     *
-     * Not a suspend function, deliberately. It is called from a `finally` that also runs
-     * when the sweep is cancelled (the user left the screen), and a suspending call in a
-     * cancelled coroutine would simply not happen — which is the one case where the
-     * memory most needs handing back. A fire-and-forget daemon thread runs regardless,
-     * and nothing waits on the result.
-     */
     private fun releaseProbeMemory() {
         Thread({ runCatching { Libcore.forceGc() } }, "lean-probe-gc").apply {
             isDaemon = true
@@ -115,38 +105,13 @@ object UrlTestPinger {
     private suspend fun measureInstance(outbound: Outbound, pingUrl: String, timeoutMs: Int): Int? {
         val app = LeanApp.instance
         val settings = app.settings.state.value
-        // null, not -1: a config we could not build or a core that would not instantiate
-        // says nothing about the server.
         val config = runCatching { SingBoxConfig.buildUrlTestJson(outbound, settings) }
             .getOrNull() ?: return null
         val box: NekoBox = runCatching { LibcoreNekoCore(app).newInstance(config) }.getOrNull() ?: return null
         return try {
-            // Both box.start(), and box.urlTest() are blocking JNI calls into Go with
-            // no reliable interior deadline of their own (the exact hazard NekoEngine's
-            // own startBounded/closeBounded guard against on the real connection path,
-            // a stuck DNS lookup or TLS handshake can wedge the calling thread forever,
-            // and coroutine cancellation cannot interrupt a blocking JNI call). The same
-            // discipline applies here: abandon rather than hang.
-            // A core that will not start is our failure, not the server's.
             val started = awaitNative(START_TIMEOUT_MS) { box.start() }
             if (started == null || started.isFailure) return null
-            // Two round trips, the first one only to pay for the session.
-            //
-            // A fresh instance's first urlTest carries the whole bring-up: the server's
-            // hostname resolved for the first time, the TCP connect, the protocol's own
-            // handshake (TLS/Reality/…), and only then the HTTP request. None of that is
-            // latency, and all of it lands on the one number the row shows, which is why
-            // a 100 ms server could read as 400. The second test runs over a warm DNS
-            // cache and a warm session, which is what the number is supposed to mean.
-            //
-            // Cheap here: the expensive part of this probe is booting the instance, and
-            // that is already paid. Same discipline as
-            // [com.th3web.lean.data.net.Pinger.tcpLatency]'s warm double connect and
-            // [com.th3web.lean.core.plugin.XrayUrlTest]'s, including the rule that a warm
-            // miss never buries a server the cold pass proved alive.
             val warm = awaitNative(timeoutMs + URL_TEST_SLACK_MS) { box.urlTest(pingUrl, timeoutMs) }
-            // A throw from urlTest is the instance failing; a negative return is the
-            // server failing the test, and only that is a real miss.
             val warmMs = warm?.getOrNull() ?: return null
             if (warmMs < 0) return warmMs
             val measured = awaitNative(timeoutMs + URL_TEST_SLACK_MS) {
@@ -160,29 +125,215 @@ object UrlTestPinger {
         }
     }
 
+    private suspend fun transferInstance(outbound: Outbound, timeoutMs: Int): TransferVerdict {
+        val app = LeanApp.instance
+        val port = runCatching { PluginSession.freePort() }.getOrNull() ?: return TransferVerdict.Unchecked
+        val config = runCatching {
+            SingBoxConfig.buildUrlTestJson(outbound, app.settings.state.value, socksPort = port)
+        }.getOrNull() ?: return TransferVerdict.Unchecked
+        val box: NekoBox = runCatching { LibcoreNekoCore(app).newInstance(config) }.getOrNull()
+            ?: return TransferVerdict.Unchecked
+        return try {
+            val started = awaitNative(START_TIMEOUT_MS) { box.start() }
+            if (started == null || started.isFailure) return TransferVerdict.Unchecked
+            awaitNative(timeoutMs + TRANSFER_SLACK_MS) { transferThrough(port, timeoutMs) }
+                ?.getOrNull() ?: TransferVerdict.Failed
+        } finally {
+            awaitNative(CLOSE_TIMEOUT_MS) { box.close() }
+        }
+    }
+
+    private fun transferThrough(port: Int, timeoutMs: Int): TransferVerdict {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(LOOPBACK, port))
+        val started = System.nanoTime()
+        val deadline = started + timeoutMs * 1_000_000L
+        fun remainingMs(): Int =
+            ((deadline - System.nanoTime()) / 1_000_000L).coerceIn(1L, timeoutMs.toLong()).toInt()
+        fun open(url: String): HttpURLConnection =
+            (URL(url).openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = remainingMs()
+                readTimeout = remainingMs()
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("User-Agent", Http.userAgent)
+            }
+
+        var received = 0
+        runCatching {
+            val down = open(ConnectionChecker.stressUrl(TransferCheck.DOWNLOAD_BYTES))
+            try {
+                if (down.responseCode == 200) {
+                    down.inputStream.use { input ->
+                        val buf = ByteArray(16 * 1024)
+                        while (received < TransferCheck.DOWNLOAD_BYTES && System.nanoTime() < deadline) {
+                            val n = input.read(buf, 0, minOf(buf.size, TransferCheck.DOWNLOAD_BYTES - received))
+                            if (n < 0) break
+                            received += n
+                        }
+                    }
+                }
+            } finally {
+                down.disconnect()
+            }
+        }
+        TransferVerdict.ofDownload(received, TransferCheck.DOWNLOAD_BYTES)?.let { return it }
+
+        val uploaded = runCatching {
+            val up = open(ConnectionChecker.STRESS_UPLOAD_URL).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setFixedLengthStreamingMode(TransferCheck.UPLOAD_BYTES)
+                setRequestProperty("Content-Type", "application/octet-stream")
+            }
+            try {
+                up.outputStream.use { it.write(ByteArray(TransferCheck.UPLOAD_BYTES)) }
+                up.responseCode in 200..299
+            } finally {
+                up.disconnect()
+            }
+        }.getOrDefault(false)
+        if (!uploaded) return TransferVerdict.Failed
+        return TransferVerdict.Passed(((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1))
+    }
+
+    private suspend fun loadInstance(outbound: Outbound, timeoutMs: Int): LoadReading? {
+        val app = LeanApp.instance
+        val port = runCatching { PluginSession.freePort() }.getOrNull() ?: return null
+        val config = runCatching {
+            SingBoxConfig.buildUrlTestJson(outbound, app.settings.state.value, socksPort = port)
+        }.getOrNull() ?: return null
+        val box: NekoBox = runCatching { LibcoreNekoCore(app).newInstance(config) }.getOrNull()
+            ?: return null
+        return try {
+            val started = awaitNative(START_TIMEOUT_MS) { box.start() }
+            if (started == null || started.isFailure) return null
+            awaitNative(LoadCheck.WINDOW_MS + timeoutMs + LOAD_SLACK_MS) {
+                loadThrough(port, timeoutMs)
+            }?.getOrNull()
+        } finally {
+            awaitNative(CLOSE_TIMEOUT_MS) { box.close() }
+        }
+    }
+
+    private fun loadThrough(port: Int, probeTimeoutMs: Int): LoadReading? {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(LOOPBACK, port))
+        fun open(url: String, timeoutMs: Int): HttpURLConnection =
+            (URL(url).openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("User-Agent", Http.userAgent)
+            }
+
+        fun probe(): Int? = runCatching {
+            val probeStarted = System.nanoTime()
+            val connection = open(ConnectionChecker.stressUrl(0), probeTimeoutMs)
+            try {
+                if (connection.responseCode !in 200..299) return@runCatching null
+                ((System.nanoTime() - probeStarted) / 1_000_000L).toInt().coerceAtLeast(1)
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
+
+        probe() ?: return null
+        val idleMs = probe() ?: return null
+
+        val moved = java.util.concurrent.atomic.AtomicLong(0)
+        val rampBytes = java.util.concurrent.atomic.AtomicLong(-1)
+        val rampAt = java.util.concurrent.atomic.AtomicLong(0)
+        val startedAt = System.nanoTime()
+        val deadline = startedAt + LoadCheck.WINDOW_MS * 1_000_000L
+        fun running(): Boolean = System.nanoTime() < deadline && moved.get() < LoadCheck.MAX_BYTES
+
+        val streams = (0 until LoadCheck.STREAMS).map { index ->
+            Thread({
+                while (running()) {
+                    val carried = runCatching {
+                        val connection = open(ConnectionChecker.stressUrl(LOAD_CHUNK_BYTES), probeTimeoutMs)
+                        try {
+                            if (connection.responseCode != 200) return@runCatching -1L
+                            var sum = 0L
+                            connection.inputStream.use { input ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (running()) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    sum += read
+                                    moved.addAndGet(read.toLong())
+                                }
+                            }
+                            sum
+                        } finally {
+                            connection.disconnect()
+                        }
+                    }.getOrDefault(-1L)
+                    if (carried <= 0L) break
+                }
+            }, "lean-load-$index").apply { isDaemon = true; start() }
+        }
+
+        val loaded = mutableListOf<Int>()
+        while (System.nanoTime() < deadline) {
+            Thread.sleep(PROBE_TICK_MS)
+            if ((System.nanoTime() - startedAt) / 1_000_000L < LoadCheck.RAMP_MS) continue
+            if (moved.get() <= 0L) continue
+            if (rampBytes.get() < 0L) {
+                rampBytes.set(moved.get())
+                rampAt.set(System.nanoTime())
+            }
+            probe()?.let { loaded += it }
+        }
+        streams.forEach { runCatching { it.join(LOAD_JOIN_MS) } }
+
+        val total = moved.get()
+        if (total <= 0L) return null
+        val mark = rampBytes.get().coerceAtLeast(0L)
+        val since = rampAt.get().takeIf { it > 0L } ?: startedAt
+        val median = loaded.sorted().takeIf { it.isNotEmpty() }?.let { it[it.size / 2] }
+        return LoadReading(
+            idleMs = idleMs,
+            loadedMs = median ?: probeTimeoutMs,
+            mbps = megabits(total - mark, System.nanoTime() - since),
+            bytes = total,
+            starved = median == null,
+        )
+    }
+
+    private fun megabits(bytes: Long, nanos: Long): Double =
+        if (bytes <= 0L || nanos <= 0L) 0.0 else bytes * 8_000.0 / nanos
+
+    private const val CORE_BUSY_WAIT_MS = 20_000L
+    private const val CORE_BUSY_POLL_MS = 200L
+
     private const val MAX_CONCURRENT = 5
     private val concurrencyGate = Semaphore(MAX_CONCURRENT)
 
-    /** How many probe instances may exist while a tunnel is running. See [measure]. */
     private const val MAX_CONCURRENT_WITH_TUNNEL = 2
     private val tunnelGate = Semaphore(MAX_CONCURRENT_WITH_TUNNEL)
 
-    /** Probes that have not finished, so the last one out can free the Go heap. */
     private val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
 
     private const val START_TIMEOUT_MS = 10_000L
     private const val CLOSE_TIMEOUT_MS = 5_000L
     private const val URL_TEST_SLACK_MS = 2_000L
+    private const val TRANSFER_TIMEOUT_MS = 12_000
+    private const val TRANSFER_SLACK_MS = 3_000L
 
-    /**
-     * Runs one blocking native call on its own daemon thread and awaits it in a
-     * cancellable way, returning null when [timeoutMs] elapses first. The thread is
-     * left running on timeout, a stuck Go call cannot be interrupted,
-     * only unblocked by closing the box, and abandoning the thread is what lets the
-     * caller make progress regardless. Duplicated from NekoEngine's private
-     * awaitNative (same fix, different call sites/timeouts) rather than shared, to
-     * keep this object self-contained.
-     */
+    private val loadGate = Semaphore(1)
+
+    private const val LOAD_PROBE_TIMEOUT_MS = 3_000
+
+    private const val LOAD_SLACK_MS = 4_000L
+
+    private const val LOAD_CHUNK_BYTES = 8 * 1024 * 1024
+
+    private const val PROBE_TICK_MS = 250L
+
+    private const val LOAD_JOIN_MS = 1_500L
+    private const val LOOPBACK = "127.0.0.1"
+
     private suspend fun <T> awaitNative(timeoutMs: Long, block: () -> T): Result<T>? {
         val done = CompletableDeferred<Result<T>>()
         Thread({ done.complete(runCatching(block)) }, "lean-urltest-probe").apply {

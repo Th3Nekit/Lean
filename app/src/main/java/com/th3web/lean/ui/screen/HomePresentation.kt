@@ -50,16 +50,6 @@ internal enum class ConnectHeroMotion {
     Connected,
 }
 
-/**
- * Which frame driver, if any, the connect hero should run.
- *
- * [animationsEnabled] is the resolved answer, «Анимации» combined with the
- * system animator scale (see `motionAllowed()`), not the platform flag on its
- * own. That distinction is the whole of knob 8.2: the system setting is a floor
- * the user may lift, so a battery-saver ROM no longer decides here on their
- * behalf. Keeping the decision in one pure function is why the hero's three
- * frame drivers can never disagree about whether motion is on.
- */
 internal fun connectHeroMotion(
     state: VpnState,
     animationsEnabled: Boolean,

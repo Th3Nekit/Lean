@@ -5,7 +5,7 @@ import org.junit.Test
 
 class TrafficAccumulatorTest {
     @Test
-    fun `accumulates proxy deltas and calculates rates with monotonic time`() {
+    fun accumulatesProxyDeltasAndCalculatesRatesWithMonotonicTime() {
         val accumulator = TrafficAccumulator(startNanos = 1_000_000_000L)
 
         assertEquals(
@@ -19,7 +19,7 @@ class TrafficAccumulatorTest {
     }
 
     @Test
-    fun `negative native deltas and non advancing clocks cannot corrupt totals`() {
+    fun negativeNativeDeltasAndNonAdvancingClocksCannotCorruptTotals() {
         val accumulator = TrafficAccumulator(startNanos = 10)
         assertEquals(
             TrafficSample(0, 0, 0, 0),

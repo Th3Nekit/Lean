@@ -26,20 +26,6 @@ import com.th3web.lean.ui.theme.LeanAccent
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.tr
 
-/**
- * One colour swatch, a filled circle inside a ring that thickens and takes the fill's own
- * colour when [selected], plus a check glyph on the selected one.
- *
- * Generalised out of the AppearanceHub's seven fixed accent tiles: «Оформление» also needs
- * to show a colour the user invented (which has no [LeanAccent] and no name), the six
- * recent picks inside the colour dialog, and the «＋» tile that opens it. Those differ only
- * in what fills the circle and how big it is, so they are one composable with parameters
- * rather than four near-identical private ones.
- *
- * [checkInk] defaults to whichever of near-black / near-white reads on [fill]: a
- * user-picked colour has no tuned `onPrimary` partner, and a check that vanishes on light
- * seeds is worse than none.
- */
 @Composable
 fun LeanSwatch(
     fill: Color,
@@ -75,11 +61,6 @@ fun LeanSwatch(
     }
 }
 
-/**
- * A seed accent as a swatch, previewing the tone the active column will really use, the
- * T80 pastel on the dark/AMOLED canvases, the hand-tuned tone-40 light roles on the light
- * one. Showing the stored seed instead would promise a colour the app never draws.
- */
 @Composable
 fun LeanAccentSwatch(
     accent: LeanAccent,
@@ -97,16 +78,10 @@ fun LeanAccentSwatch(
         modifier = modifier,
         size = size,
         checkInk = if (light) accent.lightOnPrimary else accent.onPrimary,
-        // A synthesised accent's nameRu is its "#RRGGBB", which tr() passes straight through.
         label = label ?: tr(accent.nameRu),
     )
 }
 
-/**
- * The «＋» tile that opens the colour dialog, the same circle geometry as a real swatch so
- * the row keeps one rhythm, but hollow (a dashed-add affordance in circle form) rather than
- * filled with a colour it does not have.
- */
 @Composable
 fun LeanAddSwatch(
     onClick: () -> Unit,
@@ -127,12 +102,9 @@ fun LeanAddSwatch(
     }
 }
 
-/** Readable ink for an arbitrary user-picked fill, near-black on bright, near-white on dark. */
 private fun inkOn(fill: Color): Color =
     if (fill.luminance() > 0.42f) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.88f)
 
-// Ratios, not literals, so a 24dp swatch in the dialog and a 36dp one in the hub stay the
-// same drawing at two scales.
 private const val RingInsetRatio = 5f / 36f
 private const val CheckRatio = 14f / 36f
 private const val PlusRatio = 16f / 36f

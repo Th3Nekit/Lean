@@ -92,29 +92,15 @@ private suspend fun loadAppEntries(context: Context): List<AppEntry> = withConte
         .toList()
 }
 
-/**
- * Per-app split tunnel. Lists every installed package holding the internet
- * permission (QUERY_ALL_PACKAGES in the manifest, background/companion apps
- * generate traffic without a launcher entry), unioned with launcher apps, and
- * writes the selection into [PerAppMode]/perAppPackages, which
- * [com.th3web.lean.core.SingBoxConfig] emits as include_package/exclude_package and
- * the VpnService applies via add(Allowed|Disallowed)Application.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PerAppScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val repo = LeanApp.instance.settings
-    // The HOT state, like every other settings screen, not repo.flow with a synthetic
-    // Settings() default. The cold flow's first frames rendered a fabricated "Выкл /
-    // весь трафик через VPN", the opposite of the live routing, and a checkbox tapped in
-    // that window did a read-modify-write over the fake empty set, wiping real picks.
     val settings by repo.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
 
-    // Re-enumerate installed packages when the screen resumes so an app
-    // installed/removed while it was backgrounded is reflected.
     var refreshTick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshTick++ }
 
@@ -144,14 +130,9 @@ fun PerAppScreen(onBack: () -> Unit) {
                         LeanIconImage(LeanIcon.Back, tint = LeanColors.TextPrimary, modifier = Modifier.size(22.dp))
                     }
                 },
-                // No `fontWeight` override: the parameter beats the style, so it would pin
-                // this line while «Жирность» moved everything around it. TopAppBar's own
-                // titleLarge is already the bold display face this asked for.
                 title = { Text(tr("Раздельный туннель")) },
                 actions = {
                     if (mode != PerAppMode.OFF) {
-                        // Select every currently-visible (filtered) app, merged with the
-                        // existing selection so a search filter doesn't drop hidden picks.
                         TextButton(
                             onClick = {
                                 val next = selected + filtered.map { it.pkg }
@@ -161,10 +142,6 @@ fun PerAppScreen(onBack: () -> Unit) {
                         ) {
                             Text(tr("Выбрать все"), color = LeanColors.Accent)
                         }
-                        // Mirror of «Выбрать все»: scoped to what is visible. It used to
-                        // clear the entire selection, so searching for one app and tapping
-                        // it destroyed every other pick, with no confirmation and no undo,
-                        // silently changing which apps get tunnelled on the next connect.
                         val visible = remember(filtered) { filtered.map { it.pkg }.toSet() }
                         TextButton(
                             onClick = { scope.launch { repo.setPerAppPackages(selected - visible) } },
@@ -189,7 +166,7 @@ fun PerAppScreen(onBack: () -> Unit) {
         ) {
             SegmentedControl(modes, modeIndex, { i ->
                 scope.launch {
-                    repo.setPerAppMode(
+                    repo.setPerAppModeRemembering(
                         when (i) {
                             1 -> PerAppMode.INCLUDE
                             2 -> PerAppMode.EXCLUDE
@@ -233,9 +210,6 @@ fun PerAppScreen(onBack: () -> Unit) {
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Keyed by package so a row keeps its identity across a search or a
-                    // selection change, without it every list update re-creates the rows,
-                    // and each one re-fetches an icon it already had.
                     items(filtered.size, key = { filtered[it].pkg }) { idx ->
                         val a = filtered[idx]
                         AppRow(a.label, a.pkg, a.system, a.pkg in selected) {
@@ -253,10 +227,6 @@ fun PerAppScreen(onBack: () -> Unit) {
 private fun AppRow(label: String, pkg: String, system: Boolean, checked: Boolean, onToggle: () -> Unit) {
     val rowShape = MaterialTheme.shapes.medium
     Card(
-        // Painted by [leanGlass], so the Card's own container goes transparent: it falls
-        // back to exactly this fill when «Стекло» is off, and honours «Плотность стекла»
-        // when it is on. Filling the container here left the whole list opaque at every
-        // density, on a screen that can be hundreds of rows long.
         modifier = Modifier.fillMaxWidth().leanGlass(rowShape, LeanColors.Surface),
         shape = rowShape,
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -268,15 +238,9 @@ private fun AppRow(label: String, pkg: String, system: Boolean, checked: Boolean
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Loaded per row rather than with the list: several hundred packages qualify
-            // for this screen, and decoding every icon up front is what would make it slow
-            // to open and expensive to keep open. See [AppIcons].
             AppIcon(pkg)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                // rowTitle rather than bodyLarge + a hardcoded Medium: same family and size,
-                // and it is the role every other list row in the app titles itself with,
-                // which is also what lets «Жирность» reach this line at all.
                 Text(label, color = LeanColors.TextPrimary, style = LeanType.rowTitle)
                 Text(
                     if (system) pkg + " · " + tr("системное") else pkg,

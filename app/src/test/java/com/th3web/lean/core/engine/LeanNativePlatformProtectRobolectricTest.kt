@@ -6,32 +6,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * Regression guard: sing-box calls autoDetectInterfaceControl for every outbound
- * socket it opens regardless of whether Lean's own VPN is running. The old
- * implementation forwarded straight to ActiveNativeService.require(), which
- * throws "VPN service is not active" when nothing is installed — fine for the
- * real tunnel (LeanVpnService always installs itself before starting the core),
- * fatal for UrlTestPinger's standalone off-VPN instance, whose very first
- * outbound dial would always throw and turn every "URL Test" ping into an
- * unconditional miss. Off-VPN there is no tunnel to protect against anyway, so
- * this must be a silent no-op, not a crash.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LeanNativePlatformProtectRobolectricTest {
-
     @Test
-    fun `autoDetectInterfaceControl does not throw when no VPN service is installed`() {
+    fun autoDetectInterfaceControlDoesNotThrowWhenNoVPNServiceIsInstalled() {
         val platform = LeanNativePlatform(RuntimeEnvironment.getApplication())
 
-        // No ActiveNativeService.install() anywhere in this test — simulates the
-        // standalone off-VPN test-instance path. Must not throw.
         platform.autoDetectInterfaceControl(fd = 42)
     }
 
     @Test
-    fun `autoDetectInterfaceControl still protects through the installed service`() {
+    fun autoDetectInterfaceControlStillProtectsThroughTheInstalledService() {
         val platform = LeanNativePlatform(RuntimeEnvironment.getApplication())
         val service = RecordingProtectService()
         ActiveNativeService.install(service)

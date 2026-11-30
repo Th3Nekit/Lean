@@ -33,14 +33,6 @@ import com.th3web.lean.ui.screen.rememberLook
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.tr
 
-/**
- * «Экспериментально», the three controls that can make the app unreadable or the core
- * chatty, kept behind one more tap and one honest warning.
- *
- * «Сбросить оформление» is duplicated here from the tab root: it is the way back
- * from anything decided on this screen, and it belongs as the last line of the most
- * dangerous one.
- */
 @Composable
 fun AppearanceLabScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val repo = LeanApp.instance.settings
@@ -96,8 +88,6 @@ fun AppearanceLabScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                 Column {
                     LOG_LEVELS.forEach { level ->
                         RadioRow(level, settings.logLevel == level) {
-                            // Not an appearance knob: this string is written verbatim into
-                            // the sing-box config, so it is not part of a saved look.
                             scope.launch { repo.setLogLevel(level) }
                             pickingLevel = false
                         }
@@ -131,5 +121,4 @@ fun AppearanceLabScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     }
 }
 
-/** The five levels worth offering; the store accepts sing-box's other two if one arrives. */
 private val LOG_LEVELS = listOf("trace", "debug", "info", "warn", "error")

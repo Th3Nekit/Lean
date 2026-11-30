@@ -8,14 +8,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-// ── The five hand-tuned ladders ──────────────────────────────────────────────
-//
-// Five tables, not A multiplier. The ladder carries a concentricity law (inner radius =
-// outer radius − gap) that a uniform scale breaks at both ends: scaling 28→36 drags
-// BarFill 6→7.7 and puts the traffic bar's caps past half its own 6dp height, while
-// scaling down collapses Tag and BarFill onto the same value and loses the step
-// altogether. Each table is authored so the gaps stay whole and both ends stay legible.
-
 private class CornerLadder(
     val sheet: Dp,
     val card: Dp,
@@ -29,7 +21,6 @@ private class CornerLadder(
     val barFill: Dp,
 )
 
-/** Nearly square, the floor, where the concentric gaps close to 1-2dp. */
 private val SharpLadder = CornerLadder(
     sheet = 12.dp,
     card = 10.dp,
@@ -56,7 +47,6 @@ private val CrispLadder = CornerLadder(
     barFill = 4.dp,
 )
 
-/** The shipping ladder, «Сталь·Ночь» reproduces today's look because of these numbers. */
 private val NormalLadder = CornerLadder(
     sheet = 28.dp,
     card = 22.dp,
@@ -83,11 +73,6 @@ private val SoftLadder = CornerLadder(
     barFill = 7.dp,
 )
 
-/**
- * The ceiling. BarFill stops at 8dp instead of continuing the ramp: the traffic bar is
- * 6dp tall and the latency bars 3dp wide, so past this the caps are already stadiums and
- * the extra radius only eats the fill at low percentages.
- */
 private val RoundLadder = CornerLadder(
     sheet = 36.dp,
     card = 30.dp,
@@ -113,35 +98,6 @@ private fun topOnly(radius: Dp) = RoundedCornerShape(topStart = radius, topEnd =
 
 private fun bottomOnly(radius: Dp) = RoundedCornerShape(bottomStart = radius, bottomEnd = radius)
 
-/**
- * The corner radii the whole interface is built from.
- *
- * Every corner radius in the app must resolve to a token from this ladder; raw
- * `RoundedCornerShape(n.dp)` literals do not belong anywhere else.
- *
- * Sheet, sheets / dialogs (SurfaceElevated base + glass overlay)
- * Card, cards, groups (depthShadow + glass)
- * TopBar, top bar slab, settings hub tiles
- * Row, server rows, dashed add-rows, mini favorite cards
- * Input, search / URL inputs
- * Button, buttons, compact inputs
- * Badge, LeanBadge icon containers
- * ValuePill, value pills (expiry date, NavItem trailing values)
- * Tag, TagBadge (ghost / outline)
- * BarFill, traffic-bar fill, latency-meter bar caps
- * Pill, stadium (100%): chips, segmented controls, filter pills
- *
- * Concentric nesting law: inner radius = outer radius − gap. A 38dp badge inside a
- * 16dp-corner row with 12dp padding lands on Badge 11,, never by eye.
- * When nesting, pick the ladder token closest to (outer − gap); do not invent
- * intermediate radii.
- *
- * Since «Оформление → Скругление» the tokens are snapshot state, repointed by
- * [apply]. They must therefore be read inside a composable: a file-level
- * `private val x = LeanCorner.Row` freezes at class load on whatever style happened to be
- * active first, it compiles clean, warns about nothing, and misbehaves only on a live
- * settings change. ServerRow shipped exactly that bug twice.
- */
 object LeanCorner {
     var Sheet by mutableStateOf(RoundedCornerShape(NormalLadder.sheet))
     var Card by mutableStateOf(RoundedCornerShape(NormalLadder.card))
@@ -154,27 +110,15 @@ object LeanCorner {
     var Tag by mutableStateOf(RoundedCornerShape(NormalLadder.tag))
     var BarFill by mutableStateOf(RoundedCornerShape(NormalLadder.barFill))
 
-    /**
-     * The [Card] radius as a raw [Dp].
-     *
-     * A grouped card that continues into rows below it is rounded at one end only, and a
-     * half-rounded shape cannot be derived from a finished `RoundedCornerShape`, so the
-     * number itself has to be a token too, or the four call-sites that need it go back to
-     * hardcoding 22dp and become the only things in the app ignoring the knob.
-     */
     var CardRadius by mutableStateOf(NormalLadder.card)
 
-    /** Card rounded at the top only, a header with rows attached under it. */
     var CardTop by mutableStateOf(topOnly(NormalLadder.card))
 
-    /** Card rounded at the bottom only, the strip that closes such a group. */
     var CardBottom by mutableStateOf(bottomOnly(NormalLadder.card))
 
-    /** Stadium. Outside the ladder: 100% is a shape, not a radius. */
     val Pill = RoundedCornerShape(100)
 }
 
-/** «Скругление», repoint the whole ladder to one of the five tables above. */
 internal fun LeanCorner.apply(style: String) {
     val ladder = ladderFor(style)
     Sheet = RoundedCornerShape(ladder.sheet)
@@ -192,16 +136,6 @@ internal fun LeanCorner.apply(style: String) {
     CardBottom = bottomOnly(ladder.card)
 }
 
-/**
- * Material shape slots for [style], mapped onto the same ladder so any Material component
- * picking up theme shapes stays on-scale.
- *
- * pure, and built from the table rather than from the [LeanCorner] tokens:
- * `LeanTheme` calls this inside `remember(spec)` during composition, while the tokens are
- * published from a `SideEffect` that runs after it. Reading the tokens here would hand
- * Material the previous style for one frame on every change, and would give the
- * Оформление preview the live look instead of the draft one it was asked to draw.
- */
 internal fun leanShapes(style: String): Shapes {
     val ladder = ladderFor(style)
     return Shapes(
