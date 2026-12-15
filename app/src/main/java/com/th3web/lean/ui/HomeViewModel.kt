@@ -19,11 +19,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.th3web.lean.LeanApp
 import com.th3web.lean.core.CoreManager
+import com.th3web.lean.core.OutboundGroupState
 import com.th3web.lean.core.TrafficStats
 import com.th3web.lean.core.ServerPing
 import com.th3web.lean.core.VpnState
 import com.th3web.lean.data.StoreData
 import com.th3web.lean.data.AutoPick
+import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.model.Subscription
 import com.th3web.lean.data.net.ConnectionChecker
@@ -67,12 +69,7 @@ class HomeViewModel : ViewModel() {
 
     val autoStatus: StateFlow<String?> =
         combine(CoreManager.groups, app.profiles.state) { groups, store ->
-            val auto = groups.firstOrNull { it.tag == "auto" } ?: return@combine null
-            val sel = auto.selected
-            val id = sel.removePrefix("node-")
-            val name = store.profiles.firstOrNull { it.id == id }?.name ?: sel
-            val ms = auto.items.firstOrNull { it.tag == sel }?.delayMs?.takeIf { it >= 0 }
-            if (ms != null) "$name · $ms мс" else name
+            formatAutoGroup(groups, store.profiles)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val profiles: StateFlow<List<Profile>> =
@@ -80,12 +77,8 @@ class HomeViewModel : ViewModel() {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val autoPick: StateFlow<String?> =
-        combine(state, autoStatus, app.profiles.state) { vpnState, status, store ->
-            if (vpnState is VpnState.Connected && status != null) {
-                status
-            } else {
-                AutoPick.predicted(store.profiles)?.let { tr("≈ %s").format(it.name) }
-            }
+        combine(state, CoreManager.groups, app.profiles.state) { vpnState, groups, store ->
+            formatAutoLabel(vpnState, groups, store.profiles)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val selectedId: StateFlow<String?> =
@@ -96,6 +89,11 @@ class HomeViewModel : ViewModel() {
     val selected: StateFlow<Profile?> =
         combine(app.profiles.state, selectedId) { store, id ->
             store.profiles.find { it.id == id }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val selectedAutoPick: StateFlow<String?> =
+        combine(state, selected, CoreManager.groups, app.profiles.state) { vpnState, sel, groups, store ->
+            formatSelectedAutoLabel(vpnState, sel, groups, store.profiles)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val quickGroups: StateFlow<List<QuickGroup>> =
@@ -166,6 +164,48 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    private suspend fun pingBatch(targets: List<Profile>, settings: com.th3web.lean.data.Settings, manual: Boolean) {
+        val (autoTargets, leafTargets) = targets.partition { it.outbound is Outbound.Auto }
+        val measuredByOutbound = java.util.concurrent.ConcurrentHashMap<Outbound, Int>()
+        if (leafTargets.isNotEmpty()) {
+            val byId = leafTargets.associateBy { it.id }
+            runPingBurst(
+                ids = leafTargets.map { it.id },
+                measure = { id ->
+                    val outbound = byId.getValue(id).outbound
+                    PingState.probing(id) {
+                        ServerPing.measure(app, outbound, settings, id = id, manual = manual).also { ms ->
+                            if (ms != com.th3web.lean.data.net.Pinger.NOT_MEASURED) {
+                                measuredByOutbound[outbound] = ms
+                            }
+                        }
+                    }
+                },
+                publish = { app.profiles.updateLatencies(it) },
+            )
+        }
+        if (autoTargets.isNotEmpty()) {
+            val byId = autoTargets.associateBy { it.id }
+            runPingBurst(
+                ids = autoTargets.map { it.id },
+                measure = { id ->
+                    val outbound = byId.getValue(id).outbound
+                    PingState.probing(id) {
+                        ServerPing.measure(
+                            app,
+                            outbound,
+                            settings,
+                            id = id,
+                            manual = manual,
+                            knownByOutbound = measuredByOutbound,
+                        )
+                    }
+                },
+                publish = { app.profiles.updateLatencies(it) },
+            )
+        }
+    }
+
     fun pingMissing() {
         if (_pinging.value) return
         if (ServerPing.unavailableReason(app, app.settings.state.value.pingProtocol) != null) return
@@ -177,16 +217,7 @@ class HomeViewModel : ViewModel() {
                 val targets = app.profiles.state.value.profiles
                     .filter { it.latencyMs == null && !it.excludedFromTest }
                 if (targets.isEmpty()) return@launch
-                val byId = targets.associateBy { it.id }
-                runPingBurst(
-                    ids = targets.map { it.id },
-                    measure = { id ->
-                        PingState.probing(id) {
-                            ServerPing.measure(app, byId.getValue(id).outbound, s)
-                        }
-                    },
-                    publish = { app.profiles.updateLatencies(it) },
-                )
+                pingBatch(targets, s, manual = false)
                 app.profiles.persistLatencies()
             } finally {
                 _pinging.value = false
@@ -206,16 +237,7 @@ class HomeViewModel : ViewModel() {
                 val s = app.settings.flow.first()
                 val targets = app.profiles.state.value.profiles.filterNot { it.excludedFromTest }
                 if (targets.isEmpty()) return@launch
-                val byId = targets.associateBy { it.id }
-                runPingBurst(
-                    ids = targets.map { it.id },
-                    measure = { id ->
-                        PingState.probing(id) {
-                            ServerPing.measure(app, byId.getValue(id).outbound, s, id = id, manual = true)
-                        }
-                    },
-                    publish = { app.profiles.updateLatencies(it) },
-                )
+                pingBatch(targets, s, manual = true)
                 app.profiles.persistLatencies()
             } finally {
                 _pinging.value = false
@@ -235,16 +257,7 @@ class HomeViewModel : ViewModel() {
                 val s = app.settings.flow.first()
                 val targets = servers.filterNot { it.excludedFromTest }
                 if (targets.isEmpty()) return@launch
-                val byId = targets.associateBy { it.id }
-                runPingBurst(
-                    ids = targets.map { it.id },
-                    measure = { id ->
-                        PingState.probing(id) {
-                            ServerPing.measure(app, byId.getValue(id).outbound, s, id = id, manual = true)
-                        }
-                    },
-                    publish = { app.profiles.updateLatencies(it) },
-                )
+                pingBatch(targets, s, manual = true)
                 app.profiles.persistLatencies()
             } finally {
                 _pinging.value = false
@@ -290,7 +303,7 @@ class HomeViewModel : ViewModel() {
             } else {
                 { url: java.net.URL -> url.openConnection() as java.net.HttpURLConnection }
             }
-            val result = ConnectionChecker.check(s.pingUrl, CONN_CHECK_TIMEOUT_MS, connection)
+            val result = ConnectionChecker.checkAny(s.pingUrl, CONN_CHECK_TIMEOUT_MS, connection)
             if (route != connectionRoute()) {
                 _connCheck.value = ConnCheckState.Idle
                 return@launch
@@ -310,7 +323,7 @@ class HomeViewModel : ViewModel() {
                             ConnCheckState.Survived(result.ms, sust.kbps)
                         is ConnectionChecker.SustainedResult.Torn ->
                             ConnCheckState.Torn(sust.bytes / 1024)
-                        ConnectionChecker.SustainedResult.Failed -> ConnCheckState.Unverified
+                        ConnectionChecker.SustainedResult.Failed -> ConnCheckState.Ok(result.ms)
                     }
                 }
             }
@@ -359,4 +372,50 @@ internal fun buildQuickGroups(store: StoreData, selectedId: String?): List<Quick
         )
         addAll(sorted)
     }
+}
+
+internal fun formatAutoGroup(
+    groups: List<OutboundGroupState>,
+    profiles: List<Profile>,
+): String? {
+    val auto = groups.firstOrNull { it.tag == "auto" } ?: return null
+    val sel = auto.selected
+    val id = sel.removePrefix("node-")
+    val node = auto.items.firstOrNull { it.tag == sel }
+    val name = profiles.firstOrNull { it.id == id }?.name
+        ?: node?.name?.takeIf { it.isNotBlank() }
+        ?: return null
+    val ms = node?.delayMs?.takeIf { it >= 0 }
+    val base = if (ms != null) "$name · ${tr("%d мс").format(ms)}" else name
+    return if (auto.confirmed) base else tr("≈ %s").format(base)
+}
+
+@VisibleForTesting
+internal fun formatAutoLabel(
+    vpnState: VpnState,
+    groups: List<OutboundGroupState>,
+    profiles: List<Profile>,
+): String? {
+    if (vpnState is VpnState.Connected) {
+        formatAutoGroup(groups, profiles)?.let { return it }
+    }
+    val predicted = AutoPick.predicted(profiles) ?: return null
+    if (!AutoPick.hasMeasuredLatency(predicted)) return null
+    return tr("≈ %s").format(predicted.name)
+}
+
+@VisibleForTesting
+internal fun formatSelectedAutoLabel(
+    vpnState: VpnState,
+    selected: Profile?,
+    groups: List<OutboundGroupState>,
+    profiles: List<Profile>,
+): String? {
+    if (selected == null || selected.outbound !is Outbound.Auto) return null
+    if (vpnState is VpnState.Connected && vpnState.profileId == selected.id) {
+        formatAutoGroup(groups, profiles)?.let { return it }
+    }
+    val predicted = AutoPick.predictedFor(selected, profiles) ?: return null
+    if (!AutoPick.hasMeasuredLatency(predicted)) return null
+    return tr("≈ %s").format(predicted.name)
 }

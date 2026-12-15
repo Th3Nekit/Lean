@@ -46,4 +46,42 @@ class SustainedCheckTest {
         val r = ConnectionChecker.sustainedCheck(url(), targetBytes = 8 * 1024, timeoutMs = 5_000)
         assertEquals(ConnectionChecker.SustainedResult.Failed, r)
     }
+
+    @Test
+    fun probeUrlsDeduplicatesPrimaryAndIncludesDistinctFallbacks() {
+        val urls = ConnectionChecker.probeUrls("https://www.gstatic.com/generate_204")
+
+        assertEquals("https://www.gstatic.com/generate_204", urls.first())
+        assertEquals(urls.distinct(), urls)
+        assertTrue(urls.size >= 3)
+    }
+
+    @Test
+    fun checkAnyFallsBackWhenPrimaryEndpointFails() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val result = ConnectionChecker.checkAny(
+            primaryUrl = server.url("/primary").toString(),
+            timeoutMs = 3_000,
+            urls = listOf(server.url("/primary").toString(), server.url("/backup").toString()),
+        )
+
+        assertTrue("expected Ok, got $result", result is ConnectionChecker.CheckResult.Ok)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun checkAnyReturnsNoInternetWhenAllEndpointsFail() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setResponseCode(403))
+
+        val result = ConnectionChecker.checkAny(
+            primaryUrl = server.url("/a").toString(),
+            timeoutMs = 3_000,
+            urls = listOf(server.url("/a").toString(), server.url("/b").toString()),
+        )
+
+        assertEquals(ConnectionChecker.CheckResult.NoInternet, result)
+    }
 }

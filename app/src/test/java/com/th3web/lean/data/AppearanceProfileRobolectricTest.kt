@@ -99,7 +99,7 @@ class AppearanceProfileRobolectricTest {
     @Test
     fun theFirstPresetReproducesTheShippingLookAndNoPresetNeedsSanitizing() {
         assertEquals(AppearanceProfile(), AppearancePresets.Steel.profile)
-        assertEquals(7, AppearancePresets.all.size)
+        assertEquals(8, AppearancePresets.all.size)
         AppearancePresets.all.forEach {
             assertEquals(it.name, it.profile, it.profile.sanitized())
         }

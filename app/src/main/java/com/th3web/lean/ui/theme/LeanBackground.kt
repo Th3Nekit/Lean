@@ -2,6 +2,7 @@ package com.th3web.lean.ui.theme
 
 import android.graphics.Bitmap
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -25,55 +26,85 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
 
-fun Modifier.leanBackground(): Modifier = drawWithCache {
-    val base = LeanColors.Background
-    when (LeanOptions.bgStyle) {
-        "vignette" -> {
-            val radius = max(size.width, size.height) * VignetteReach
-            val centre = Offset(size.width / 2f, size.height / 2f)
-            val brush = if (LeanColors.amoled) {
-                Brush.radialGradient(
-                    listOf(Color.White.copy(alpha = VignetteAlpha), Color.Transparent),
-                    center = centre,
-                    radius = radius,
+fun Modifier.leanBackground(): Modifier = composed {
+    this.drawWithCache {
+        val base = LeanColors.Background
+        val accent = LeanColors.Accent
+        val light = LeanColors.light
+        when (LeanOptions.bgStyle) {
+            "vignette" -> {
+                val radius = max(size.width, size.height) * VignetteReach
+                val centre = Offset(size.width / 2f, size.height / 2f)
+                val brush = if (LeanColors.amoled) {
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = VignetteAlpha), Color.Transparent),
+                        center = centre,
+                        radius = radius,
+                    )
+                } else {
+                    Brush.radialGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = VignetteAlpha)),
+                        center = centre,
+                        radius = radius,
+                    )
+                }
+                onDrawBehind {
+                    drawRect(base)
+                    drawRect(brush)
+                }
+            }
+            "gradient" -> {
+                val brush = Brush.verticalGradient(
+                    listOf(base, lerp(base, LeanColors.Surface, GradientReach)),
                 )
-            } else {
-                Brush.radialGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = VignetteAlpha)),
-                    center = centre,
-                    radius = radius,
+                onDrawBehind { drawRect(brush) }
+            }
+            "grain" -> {
+                val brush = ShaderBrush(ImageShader(GrainTile, TileMode.Repeated, TileMode.Repeated))
+                val tint = ColorFilter.tint(if (light) Color.Black else Color.White)
+                onDrawBehind {
+                    drawRect(base)
+                    drawRect(brush = brush, alpha = GrainAlpha, colorFilter = tint)
+                }
+            }
+            "snow" -> {
+                val washAlpha = if (light) 0.12f else 0.11f
+                val sky = Brush.verticalGradient(
+                    colors = listOf(
+                        lerp(base, accent, washAlpha),
+                        base,
+                        lerp(base, LeanColors.Surface, 0.32f),
+                    ),
                 )
+                onDrawBehind { drawRect(sky) }
             }
-            onDrawBehind {
-                drawRect(base)
-                drawRect(brush)
+            "image" -> {
+                val image = BackgroundImage.forBlur(if (LeanPower.frugal) 0 else LeanOptions.bgImageBlur)
+                if (image == null) {
+                    onDrawBehind { drawRect(base) }
+                } else {
+                    val plan = backgroundImagePlan(image, size, base)
+                    onDrawBehind { drawBackgroundImage(plan) }
+                }
             }
+            else -> onDrawBehind { drawRect(base) }
         }
-        "gradient" -> {
-            val brush = Brush.verticalGradient(
-                listOf(base, lerp(base, LeanColors.Surface, GradientReach)),
-            )
-            onDrawBehind { drawRect(brush) }
-        }
-        "grain" -> {
-            val brush = ShaderBrush(ImageShader(GrainTile, TileMode.Repeated, TileMode.Repeated))
-            val tint = ColorFilter.tint(if (LeanColors.light) Color.Black else Color.White)
-            onDrawBehind {
-                drawRect(base)
-                drawRect(brush = brush, alpha = GrainAlpha, colorFilter = tint)
-            }
-        }
-        "image" -> {
-            val image = BackgroundImage.forBlur(if (LeanPower.frugal) 0 else LeanOptions.bgImageBlur)
-            if (image == null) {
-                onDrawBehind { drawRect(base) }
-            } else {
-                val plan = backgroundImagePlan(image, size, base)
-                onDrawBehind { drawBackgroundImage(plan) }
-            }
-        }
-        else -> onDrawBehind { drawRect(base) }
     }
+}
+
+fun DrawScope.drawWinterSkyBackdrop(
+    base: Color,
+    accent: Color,
+    light: Boolean,
+) {
+    val washAlpha = if (light) 0.12f else 0.11f
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(lerp(base, accent, washAlpha), base),
+            startY = 0f,
+            endY = size.height * 0.58f,
+        ),
+    )
 }
 
 private const val VignetteReach = 0.78f

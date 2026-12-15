@@ -209,11 +209,100 @@ class XrayXhttpRobolectricTest {
         val xhttp = xrayConfig(out).outbound("proxy")["streamSettings"]!!
             .jsonObject["xhttpSettings"]!!.jsonObject
         assertEquals(
-            "the node still starts on XHTTP's defaults",
-            setOf("path", "host", "mode"),
+            "the node still starts on XHTTP's defaults with resilient xmux",
+            setOf("path", "host", "mode", "xmux"),
             xhttp.keys,
         )
         assertEquals("packet-up", xhttp["mode"]!!.jsonPrimitive.content)
+        val xmux = xhttp["xmux"]!!.jsonObject
+        assertEquals("8-16", xmux["maxConcurrency"]!!.jsonPrimitive.content)
+        assertEquals("400-700", xmux["hMaxRequestTimes"]!!.jsonPrimitive.content)
+        assertEquals("180-360", xmux["hMaxReusableSecs"]!!.jsonPrimitive.content)
+        assertEquals(15, xmux["hKeepAlivePeriod"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun xmuxEnrichesRotationAndKeepAliveWithoutBreakingProviderMaxConnections() {
+        val cdnExtra = """{"uplinkHTTPMethod":"GET","xmux":{"maxConnections":"1","hKeepAlivePeriod":15}}"""
+        val out = ShareLinks.parse(
+            "vless://id@cdn.example.com:443?security=tls&sni=cdn.example.com&type=xhttp&mode=packet-up&path=%2Fp&extra=" +
+                android.net.Uri.encode(cdnExtra) + "#CDN",
+        )!!.outbound as Outbound.Vless
+        val root = xrayConfig(out)
+        val level0 = root["policy"]!!.jsonObject["levels"]!!.jsonObject["0"]!!.jsonObject
+        assertEquals(10, level0["handshake"]!!.jsonPrimitive.content.toInt())
+        assertEquals(180, level0["connIdle"]!!.jsonPrimitive.content.toInt())
+
+        val stream = root.outbound("proxy")["streamSettings"]!!.jsonObject
+        val tls = stream["tlsSettings"]!!.jsonObject
+        assertEquals(listOf("h2", "http/1.1"), tls["alpn"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("chrome", tls["fingerprint"]!!.jsonPrimitive.content)
+
+        val xmux = stream["xhttpSettings"]!!.jsonObject["xmux"]!!.jsonObject
+        assertNull("single-connection packet-up clamp must upgrade to dynamic maxConcurrency", xmux["maxConnections"])
+        assertEquals("8-16", xmux["maxConcurrency"]!!.jsonPrimitive.content)
+        assertEquals(15, xmux["hKeepAlivePeriod"]!!.jsonPrimitive.content.toInt())
+        assertEquals("400-700", xmux["hMaxRequestTimes"]!!.jsonPrimitive.content)
+        assertEquals("180-360", xmux["hMaxReusableSecs"]!!.jsonPrimitive.content)
+
+        val multiExtra = """{"uplinkHTTPMethod":"GET","xmux":{"maxConnections":"4","hKeepAlivePeriod":15}}"""
+        val multiOut = ShareLinks.parse(
+            "vless://id@cdn.example.com:443?security=tls&sni=cdn.example.com&type=xhttp&mode=packet-up&path=%2Fp&extra=" +
+                android.net.Uri.encode(multiExtra) + "#CDN4",
+        )!!.outbound as Outbound.Vless
+        val multiXmux = xrayConfig(multiOut).outbound("proxy")["streamSettings"]!!
+            .jsonObject["xhttpSettings"]!!.jsonObject["xmux"]!!.jsonObject
+        assertEquals("4", multiXmux["maxConnections"]!!.jsonPrimitive.content)
+        assertNull("must never combine maxConnections and maxConcurrency", multiXmux["maxConcurrency"])
+
+        val proxySock = stream["sockopt"]!!.jsonObject
+        assertEquals("core-egress", proxySock["dialerProxy"]!!.jsonPrimitive.content)
+        assertEquals(20, proxySock["tcpKeepAliveIdle"]!!.jsonPrimitive.content.toInt())
+        assertEquals(10, proxySock["tcpKeepAliveInterval"]!!.jsonPrimitive.content.toInt())
+        assertEquals("true", proxySock["tcpNoDelay"]!!.jsonPrimitive.content)
+
+        val egressSock = root.outbound("core-egress")["streamSettings"]!!.jsonObject["sockopt"]!!.jsonObject
+        assertEquals(20, egressSock["tcpKeepAliveIdle"]!!.jsonPrimitive.content.toInt())
+        assertEquals(10, egressSock["tcpKeepAliveInterval"]!!.jsonPrimitive.content.toInt())
+        assertEquals("true", egressSock["tcpNoDelay"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun nestedExtraIsFlattenedAndH3AlpnStrippedOnTcpEgress() {
+        val nested = """{"extra":{"mode":"packet-up","xmux":{"maxConnections":"1"},"downloadSettings":{"address":"dl.example.com","port":443,"tlsSettings":{"allowInsecure":true,"alpn":["h3","h2"]}}}}"""
+        val out = ShareLinks.parse(
+            "vless://id@cdn.example.com:443?security=tls&sni=cdn.example.com&allowInsecure=1&alpn=h3,h2&type=xhttp&path=%2Fp&extra=" +
+                android.net.Uri.encode(nested) + "#Nested",
+        )!!.outbound as Outbound.Vless
+        val settings = Settings(
+            sniOverride = "override.example.com",
+            allowInsecure = true,
+            utlsFingerprint = SingBoxConfig.UTLS_OFF,
+        )
+        val root = json.parseToJsonElement(
+            PluginConfig.forXray(out, localPort = 18080, mappedHost = "127.0.0.1", mappedPort = 18081, settings = settings),
+        ).jsonObject
+        val stream = root.outbound("proxy")["streamSettings"]!!.jsonObject
+        val tls = stream["tlsSettings"]!!.jsonObject
+        assertEquals("override.example.com", tls["serverName"]!!.jsonPrimitive.content)
+        assertEquals("cdn.example.com", tls["verifyPeerCertByName"]!!.jsonPrimitive.content)
+        assertNull("Xray 26 rejects allowInsecure", tls["allowInsecure"])
+        assertNull(tls["fingerprint"])
+        assertEquals(listOf("h2"), tls["alpn"]!!.jsonArray.map { it.jsonPrimitive.content })
+
+        val xhttp = stream["xhttpSettings"]!!.jsonObject
+        assertNull(xhttp["extra"])
+        assertEquals("packet-up", xhttp["mode"]!!.jsonPrimitive.content)
+        assertEquals("8-16", xhttp["xmux"]!!.jsonObject["maxConcurrency"]!!.jsonPrimitive.content)
+        assertNull(xhttp["xmux"]!!.jsonObject["maxConnections"])
+        val download = xhttp["downloadSettings"]!!.jsonObject
+        assertEquals("core-egress", download["sockopt"]!!.jsonObject["dialerProxy"]!!.jsonPrimitive.content)
+        val downloadTls = download["tlsSettings"]!!.jsonObject
+        assertNull("Xray 26 rejects allowInsecure in downloadSettings", downloadTls["allowInsecure"])
+        assertEquals(
+            listOf("h2"),
+            downloadTls["alpn"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
     }
 
     @Test

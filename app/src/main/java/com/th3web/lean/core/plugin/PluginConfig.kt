@@ -1,11 +1,20 @@
 package com.th3web.lean.core.plugin
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import com.th3web.lean.core.LocalProxyAuth
+import com.th3web.lean.core.SingBoxConfig
+import com.th3web.lean.data.Settings
 import com.th3web.lean.data.model.Outbound
 
 internal object PluginConfig {
@@ -21,6 +30,14 @@ internal object PluginConfig {
             put("activeProfile", "default")
             put("socks5Port", localPort)
             put("loggingLevel", "WARN")
+            putJsonArray("socks5Authentication") {
+                add(
+                    buildJsonObject {
+                        put("user", LocalProxyAuth.USER)
+                        put("password", LocalProxyAuth.password)
+                    },
+                )
+            }
             putJsonArray("profiles") {
                 add(
                     buildJsonObject {
@@ -67,7 +84,7 @@ internal object PluginConfig {
 
         val config = buildJsonObject {
             if (useName) put("host-resolver-rules", "MAP $sniName ${wrapIpv6(mappedHost)}")
-            put("listen", "socks://$LOCALHOST:$localPort")
+            put("listen", "socks://${LocalProxyAuth.USER}:${LocalProxyAuth.password}@$LOCALHOST:$localPort")
             put("proxy", proxyUri(outbound, uriHost, mappedPort))
             if (outbound.extraHeaders.isNotBlank()) {
                 put("extra-headers", outbound.extraHeaders.split("\n").joinToString("\r\n"))
@@ -144,9 +161,11 @@ internal object PluginConfig {
         localPort: Int,
         mappedHost: String,
         mappedPort: Int,
+        settings: Settings = Settings(),
     ): String {
         val config = buildJsonObject {
             putJsonObject("log") { put("loglevel", "warning") }
+            xrayPolicy()
             putJsonArray("inbounds") {
                 add(
                     buildJsonObject {
@@ -155,7 +174,7 @@ internal object PluginConfig {
                         put("port", localPort)
                         put("protocol", "socks")
                         putJsonObject("settings") {
-                            put("auth", "noauth")
+                            xraySocksAuth()
                             put("udp", true)
                             put("ip", LOCALHOST)
                         }
@@ -164,26 +183,11 @@ internal object PluginConfig {
                 )
             }
             putJsonArray("outbounds") {
-                add(xrayVlessOutbound(outbound, XRAY_EGRESS_TAG))
-                add(
-                    buildJsonObject {
-                        put("tag", XRAY_EGRESS_TAG)
-                        put("protocol", "socks")
-                        putJsonObject("settings") {
-                            putJsonArray("servers") {
-                                add(
-                                    buildJsonObject {
-                                        put("address", mappedHost)
-                                        put("port", mappedPort)
-                                    },
-                                )
-                            }
-                        }
-                    },
-                )
+                add(xrayVlessOutbound(outbound, XRAY_EGRESS_TAG, settings = settings))
+                add(xrayEgressOutbound(XRAY_EGRESS_TAG, mappedHost, mappedPort))
             }
         }
-        return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), config)
+        return json.encodeToString(JsonObject.serializer(), config)
     }
 
     internal data class XrayEntry(
@@ -192,9 +196,14 @@ internal object PluginConfig {
         val mappedPort: Int,
     )
 
-    fun forXrayGroup(entries: List<XrayEntry>, mappedHost: String): String {
+    fun forXrayGroup(
+        entries: List<XrayEntry>,
+        mappedHost: String,
+        settings: Settings = Settings(),
+    ): String {
         val config = buildJsonObject {
             putJsonObject("log") { put("loglevel", "warning") }
+            xrayPolicy()
             putJsonArray("inbounds") {
                 entries.forEachIndexed { index, entry ->
                     add(
@@ -204,7 +213,7 @@ internal object PluginConfig {
                             put("port", entry.localPort)
                             put("protocol", "socks")
                             putJsonObject("settings") {
-                                put("auth", "noauth")
+                                xraySocksAuth()
                                 put("udp", true)
                                 put("ip", LOCALHOST)
                             }
@@ -215,23 +224,15 @@ internal object PluginConfig {
             }
             putJsonArray("outbounds") {
                 entries.forEachIndexed { index, entry ->
-                    add(xrayVlessOutbound(entry.outbound, "$XRAY_EGRESS_TAG-$index", tag = "proxy-$index"))
                     add(
-                        buildJsonObject {
-                            put("tag", "$XRAY_EGRESS_TAG-$index")
-                            put("protocol", "socks")
-                            putJsonObject("settings") {
-                                putJsonArray("servers") {
-                                    add(
-                                        buildJsonObject {
-                                            put("address", mappedHost)
-                                            put("port", entry.mappedPort)
-                                        },
-                                    )
-                                }
-                            }
-                        },
+                        xrayVlessOutbound(
+                            entry.outbound,
+                            "$XRAY_EGRESS_TAG-$index",
+                            tag = "proxy-$index",
+                            settings = settings,
+                        ),
                     )
+                    add(xrayEgressOutbound("$XRAY_EGRESS_TAG-$index", mappedHost, entry.mappedPort))
                 }
             }
             putJsonObject("routing") {
@@ -248,10 +249,14 @@ internal object PluginConfig {
                 }
             }
         }
-        return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), config)
+        return json.encodeToString(JsonObject.serializer(), config)
     }
 
-    fun forXrayProbe(outbound: Outbound.Vless, localPort: Int): String {
+    fun forXrayProbe(
+        outbound: Outbound.Vless,
+        localPort: Int,
+        settings: Settings = Settings(),
+    ): String {
         val config = buildJsonObject {
             putJsonObject("log") { put("loglevel", "warning") }
             putJsonArray("inbounds") {
@@ -262,7 +267,7 @@ internal object PluginConfig {
                         put("port", localPort)
                         put("protocol", "socks")
                         putJsonObject("settings") {
-                            put("auth", "noauth")
+                            xraySocksAuth()
                             put("udp", false)
                             put("ip", LOCALHOST)
                         }
@@ -270,16 +275,81 @@ internal object PluginConfig {
                     },
                 )
             }
-            putJsonArray("outbounds") { add(xrayVlessOutbound(outbound, egressTag = null)) }
+            putJsonArray("outbounds") { add(xrayVlessOutbound(outbound, egressTag = null, settings = settings)) }
         }
-        return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), config)
+        return json.encodeToString(JsonObject.serializer(), config)
+    }
+
+    private fun JsonObjectBuilder.xrayPolicy() {
+        putJsonObject("policy") {
+            putJsonObject("levels") {
+                putJsonObject("0") {
+                    put("handshake", XRAY_HANDSHAKE_SEC)
+                    put("connIdle", XRAY_CONN_IDLE_SEC)
+                    put("uplinkOnly", XRAY_UPLINK_ONLY_SEC)
+                    put("downlinkOnly", XRAY_DOWNLINK_ONLY_SEC)
+                }
+            }
+        }
+    }
+
+    private fun xrayEgressOutbound(tag: String, mappedHost: String, mappedPort: Int): JsonObject =
+        buildJsonObject {
+            put("tag", tag)
+            put("protocol", "socks")
+            putJsonObject("settings") {
+                putJsonArray("servers") {
+                    add(
+                        buildJsonObject {
+                            put("address", mappedHost)
+                            put("port", mappedPort)
+                            xraySocksUsers()
+                        },
+                    )
+                }
+            }
+            putJsonObject("streamSettings") {
+                putJsonObject("sockopt") {
+                    xrayKeepAliveSockopt()
+                }
+            }
+        }
+
+    private fun JsonObjectBuilder.xrayKeepAliveSockopt() {
+        put("tcpKeepAliveIdle", XRAY_TCP_KEEPALIVE_IDLE_SEC)
+        put("tcpKeepAliveInterval", XRAY_TCP_KEEPALIVE_INTERVAL_SEC)
+        put("tcpNoDelay", true)
+    }
+
+    private fun JsonObjectBuilder.xraySocksAuth() {
+        put("auth", "password")
+        putJsonArray("accounts") {
+            add(
+                buildJsonObject {
+                    put("user", LocalProxyAuth.USER)
+                    put("pass", LocalProxyAuth.password)
+                },
+            )
+        }
+    }
+
+    private fun JsonObjectBuilder.xraySocksUsers() {
+        putJsonArray("users") {
+            add(
+                buildJsonObject {
+                    put("user", LocalProxyAuth.USER)
+                    put("pass", LocalProxyAuth.password)
+                },
+            )
+        }
     }
 
     private fun xrayVlessOutbound(
         o: Outbound.Vless,
         egressTag: String?,
         tag: String = "proxy",
-    ): kotlinx.serialization.json.JsonObject =
+        settings: Settings = Settings(),
+    ): JsonObject =
         buildJsonObject {
             put("tag", tag)
             put("protocol", "vless")
@@ -304,13 +374,14 @@ internal object PluginConfig {
                     )
                 }
             }
-            put("streamSettings", xrayStreamSettings(o, egressTag))
+            put("streamSettings", xrayStreamSettings(o, egressTag, settings))
         }
 
     private fun xrayStreamSettings(
         o: Outbound.Vless,
         egressTag: String?,
-    ): kotlinx.serialization.json.JsonObject {
+        settings: Settings = Settings(),
+    ): JsonObject {
         val network = xrayNetwork(o)
         val tls = o.tls
         val security = when {
@@ -318,17 +389,31 @@ internal object PluginConfig {
             tls.reality != null -> "reality"
             else -> "tls"
         }
-        val serverName = tls?.serverName?.ifBlank { o.server }.orEmpty()
+        val realServerName = tls?.serverName?.ifBlank { o.server }.orEmpty()
+        val sniOverride = settings.sniOverride.trim().takeIf { it.isNotEmpty() && security == "tls" }
+        val serverName = sniOverride ?: realServerName
+        val forcedFp = settings.utlsFingerprint.trim()
         return buildJsonObject {
             put("network", network)
             put("security", security)
             when (security) {
                 "tls" -> putJsonObject("tlsSettings") {
                     put("serverName", serverName)
-                    put("allowInsecure", tls?.insecure == true)
-                    tls?.utlsFingerprint?.takeIf { it.isNotBlank() }?.let { put("fingerprint", it) }
-                    tls?.alpn?.takeIf { it.isNotEmpty() }?.let { list ->
-                        putJsonArray("alpn") { list.forEach { add(it) } }
+                    if (sniOverride != null && realServerName.isNotBlank() &&
+                        !realServerName.equals(sniOverride, ignoreCase = true)
+                    ) {
+                        put("verifyPeerCertByName", realServerName)
+                    }
+                    val fp = tls?.utlsFingerprint?.takeIf { it.isNotBlank() }
+                        ?: when {
+                            forcedFp == SingBoxConfig.UTLS_OFF -> ""
+                            forcedFp.isNotBlank() -> forcedFp
+                            else -> "chrome"
+                        }
+                    if (fp.isNotBlank()) put("fingerprint", fp)
+                    val alpn = resolveXrayAlpn(tls?.alpn.orEmpty(), network, egressTag != null)
+                    if (alpn.isNotEmpty()) {
+                        putJsonArray("alpn") { alpn.forEach { add(it) } }
                     }
                 }
                 "reality" -> putJsonObject("realitySettings") {
@@ -336,7 +421,10 @@ internal object PluginConfig {
                     put("publicKey", tls?.reality?.publicKey.orEmpty())
                     put("shortId", tls?.reality?.shortId.orEmpty())
                     put("spiderX", tls?.reality?.spiderX.orEmpty())
-                    put("fingerprint", tls?.utlsFingerprint?.takeIf { it.isNotBlank() } ?: "chrome")
+                    val fp = tls?.utlsFingerprint?.takeIf { it.isNotBlank() }
+                        ?: forcedFp.takeIf { it.isNotBlank() && it != SingBoxConfig.UTLS_OFF }
+                        ?: "chrome"
+                    put("fingerprint", fp)
                 }
             }
             when (network) {
@@ -359,50 +447,163 @@ internal object PluginConfig {
                     }
                 }
             }
-            if (egressTag != null) putJsonObject("sockopt") { put("dialerProxy", egressTag) }
+            putJsonObject("sockopt") {
+                if (egressTag != null) put("dialerProxy", egressTag)
+                xrayKeepAliveSockopt()
+            }
         }
+    }
+
+    private fun resolveXrayAlpn(
+        configured: List<String>,
+        network: String,
+        viaTcpEgress: Boolean,
+    ): List<String> {
+        val filtered = if (viaTcpEgress) {
+            configured.filterNot { it.equals("h3", ignoreCase = true) }
+        } else {
+            configured
+        }
+        return if (filtered.isEmpty() && network == "xhttp") XHTTP_DEFAULT_ALPN else filtered
     }
 
     private fun xhttpSettings(
         o: Outbound.Vless,
         egressTag: String?,
-    ): kotlinx.serialization.json.JsonObject {
+    ): JsonObject {
         val t = o.transport
+        val parsedExtra = t?.extra?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        }
+        val flatExtra = parsedExtra?.let(::flattenNestedExtra)
         val host = t?.host?.takeIf { it.isNotBlank() }
+            ?: flatExtra?.stringValue("host")?.takeIf { it.isNotBlank() }
             ?: o.tls?.serverName?.takeIf { it.isNotBlank() }
             ?: o.server
-        val base = buildJsonObject {
-            put("path", t?.path.orEmpty().ifEmpty { "/" })
-            put("host", host)
-            t?.mode?.takeIf { it.isNotBlank() }?.let { put("mode", it) }
-        }
-        val extra = t?.extra?.takeIf { it.isNotBlank() }?.let { raw ->
-            runCatching { json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }
-                .getOrNull()
-        } ?: return base
+        val path = t?.path.orEmpty().ifEmpty { flatExtra?.stringValue("path").orEmpty() }.ifEmpty { "/" }
+        val mode = t?.mode?.takeIf { it.isNotBlank() }
+            ?: flatExtra?.stringValue("mode")?.takeIf { it.isNotBlank() }
+        val existingXmux = flatExtra?.get("xmux") as? JsonObject
         return buildJsonObject {
-            base.forEach { (key, value) -> put(key, value) }
-            extra.forEach { (key, value) ->
-                if (egressTag != null && key == "downloadSettings" &&
-                    value is kotlinx.serialization.json.JsonObject
-                ) {
-                    put(key, withEgressDialer(value, egressTag))
-                } else {
-                    put(key, value)
+            put("path", path)
+            put("host", host)
+            if (mode != null) put("mode", mode)
+            flatExtra?.forEach { (key, value) ->
+                when {
+                    key == "path" || key == "host" || key == "mode" || key == "xmux" -> Unit
+                    key == "downloadSettings" && value is JsonObject -> {
+                        put(key, patchDownloadSettings(value, egressTag))
+                    }
+                    else -> put(key, value)
                 }
             }
+            put("xmux", enrichXmux(existingXmux, isPacketUp = mode.equals("packet-up", ignoreCase = true)))
         }
     }
 
-    private fun withEgressDialer(
-        settings: kotlinx.serialization.json.JsonObject,
-        egressTag: String,
-    ): kotlinx.serialization.json.JsonObject = buildJsonObject {
-        settings.forEach { (key, value) -> if (key != "sockopt") put(key, value) }
+    private fun flattenNestedExtra(raw: JsonObject): JsonObject {
+        val nested = raw["extra"] as? JsonObject ?: return raw
+        val merged = linkedMapOf<String, JsonElement>()
+        nested.forEach { (key, value) -> if (key != "extra") merged[key] = value }
+        raw.forEach { (key, value) -> if (key != "extra") merged[key] = value }
+        return JsonObject(merged)
+    }
+
+    private fun enrichXmux(existing: JsonObject?, isPacketUp: Boolean): JsonObject = buildJsonObject {
+        val singleClamp = isPacketUp && isSingleConnectionClamp(existing?.stringValue("maxConnections"))
+        existing?.forEach { (key, value) ->
+            if (!(singleClamp && key == "maxConnections")) put(key, value)
+        }
+        val hasMaxConnections = !singleClamp && existing?.hasPositiveXmuxValue("maxConnections") == true
+        val hasMaxConcurrency = existing?.hasPositiveXmuxValue("maxConcurrency") == true
+        if (!hasMaxConnections && !hasMaxConcurrency) {
+            put(
+                "maxConcurrency",
+                if (isPacketUp) XHTTP_PACKET_UP_MAX_CONCURRENCY else XHTTP_DEFAULT_MAX_CONCURRENCY,
+            )
+        }
+        if (existing?.hasPositiveXmuxValue("hMaxRequestTimes") != true) {
+            put("hMaxRequestTimes", XHTTP_DEFAULT_H_MAX_REQUESTS)
+        }
+        if (existing?.hasPositiveXmuxValue("hMaxReusableSecs") != true) {
+            put("hMaxReusableSecs", XHTTP_DEFAULT_H_MAX_REUSABLE_SECS)
+        }
+        if (existing?.hasPositiveIntValue("hKeepAlivePeriod") != true) {
+            put("hKeepAlivePeriod", XHTTP_DEFAULT_H_KEEPALIVE_SEC)
+        }
+    }
+
+    private fun isSingleConnectionClamp(raw: String?): Boolean {
+        val value = raw?.trim() ?: return false
+        if (value.isEmpty()) return false
+        val parts = value.split('-')
+        return when (parts.size) {
+            1 -> parts[0].trim().toIntOrNull() == 1
+            2 -> (parts[1].trim().toIntOrNull() ?: Int.MAX_VALUE) <= 1
+            else -> false
+        }
+    }
+
+    private fun JsonObject.stringValue(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonObject.hasPositiveXmuxValue(key: String): Boolean {
+        val raw = stringValue(key)?.trim() ?: return false
+        if (raw.isEmpty() || raw == "0" || raw == "0-0") return false
+        return true
+    }
+
+    private fun JsonObject.hasPositiveIntValue(key: String): Boolean {
+        val raw = stringValue(key)?.trim() ?: return false
+        return (raw.toIntOrNull() ?: 0) > 0
+    }
+
+    private fun patchDownloadSettings(
+        settings: JsonObject,
+        egressTag: String?,
+    ): JsonObject = buildJsonObject {
+        settings.forEach { (key, value) ->
+            when {
+                key == "sockopt" -> Unit
+                key == "tlsSettings" && value is JsonObject ->
+                    put(key, sanitizeDownloadTlsSettings(value, stripH3 = egressTag != null))
+                else -> put(key, value)
+            }
+        }
         putJsonObject("sockopt") {
-            (settings["sockopt"] as? kotlinx.serialization.json.JsonObject)
-                ?.forEach { (key, value) -> if (key != "dialerProxy") put(key, value) }
-            put("dialerProxy", egressTag)
+            (settings["sockopt"] as? JsonObject)
+                ?.forEach { (key, value) ->
+                    if (key != "dialerProxy" && key != "tcpKeepAliveIdle" &&
+                        key != "tcpKeepAliveInterval" && key != "tcpNoDelay"
+                    ) {
+                        put(key, value)
+                    }
+                }
+            if (egressTag != null) put("dialerProxy", egressTag)
+            xrayKeepAliveSockopt()
+        }
+    }
+
+    private fun sanitizeDownloadTlsSettings(tls: JsonObject, stripH3: Boolean): JsonObject {
+        val alpn = tls["alpn"] as? JsonArray
+        val effectiveAlpn = if (stripH3 && alpn != null) {
+            alpn.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                .filterNot { it.equals("h3", ignoreCase = true) }
+                .ifEmpty { XHTTP_DEFAULT_ALPN }
+        } else {
+            null
+        }
+        return buildJsonObject {
+            tls.forEach { (key, value) ->
+                when (key) {
+                    "allowInsecure" -> Unit
+                    "alpn" -> if (effectiveAlpn == null) put(key, value)
+                    else -> put(key, value)
+                }
+            }
+            if (effectiveAlpn != null) {
+                putJsonArray("alpn") { effectiveAlpn.forEach { add(it) } }
+            }
         }
     }
 
@@ -450,4 +651,19 @@ internal object PluginConfig {
     private const val OLCRTC_DNS = "8.8.8.8:53"
 
     private const val XRAY_EGRESS_TAG = "core-egress"
+
+    private const val XRAY_HANDSHAKE_SEC = 10
+    private const val XRAY_CONN_IDLE_SEC = 180
+    private const val XRAY_UPLINK_ONLY_SEC = 2
+    private const val XRAY_DOWNLINK_ONLY_SEC = 5
+
+    private const val XRAY_TCP_KEEPALIVE_IDLE_SEC = 20
+    private const val XRAY_TCP_KEEPALIVE_INTERVAL_SEC = 10
+
+    private val XHTTP_DEFAULT_ALPN = listOf("h2", "http/1.1")
+    private const val XHTTP_DEFAULT_MAX_CONCURRENCY = "16-32"
+    private const val XHTTP_PACKET_UP_MAX_CONCURRENCY = "8-16"
+    private const val XHTTP_DEFAULT_H_MAX_REQUESTS = "400-700"
+    private const val XHTTP_DEFAULT_H_MAX_REUSABLE_SECS = "180-360"
+    private const val XHTTP_DEFAULT_H_KEEPALIVE_SEC = 15
 }

@@ -95,7 +95,7 @@ fun SettingsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
                     LeanColors.Accent,
                     tr("Внешний вид"),
                     tr("Образы · Цвет · Шрифты"),
-                    isNew = NewFeatures.anyNew(NewFeature.SUBSCRIPTION_NOTES),
+                    isNew = NewFeatures.anyNew(NewFeature.SUBSCRIPTION_NOTES, NewFeature.NEW_YEAR_THEME),
                 ) { onNavigate(Routes.HUB_APPEARANCE) }
                 HubTile(
                     LeanIcon.Cable,
@@ -106,6 +106,7 @@ fun SettingsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
                         NewFeature.ROUTING_MODE,
                         NewFeature.VPN_VISIBILITY,
                         NewFeature.ROOT_CAPTURE,
+                        NewFeature.PROXY_AUTH,
                     ),
                 ) { onNavigate(Routes.HUB_CONNECTION) }
             }

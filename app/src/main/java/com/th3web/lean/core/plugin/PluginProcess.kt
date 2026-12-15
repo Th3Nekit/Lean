@@ -13,6 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.th3web.lean.core.CoreManager
+import com.th3web.lean.core.CoreStatusLogSanitizer
 import com.th3web.lean.ui.tr
 
 internal class PluginProcess(
@@ -22,6 +23,8 @@ internal class PluginProcess(
     private val arguments: List<String>,
     private val environment: Map<String, String>,
     private val workingDirectory: File,
+    private val extraFiles: List<File> = emptyList(),
+    private val onRestarted: () -> Unit = {},
 ) {
     @Volatile private var process: Process? = null
     private var supervisor: Job? = null
@@ -52,6 +55,10 @@ internal class PluginProcess(
                 if (stopping || !isActive) break
                 backoffMs = (backoffMs * 2).coerceAtMost(MAX_RESTART_BACKOFF_MS)
                 runCatching { spawn(binary) }
+                    .onSuccess {
+                        delay(RESTART_SETTLE_MS)
+                        if (!stopping && isActive) runCatching { onRestarted() }
+                    }
                     .onFailure {
                         CoreManager.appendLog(
                             tr("✖ %s: перезапуск не удался: %s")
@@ -85,7 +92,9 @@ internal class PluginProcess(
                     when {
                         logged < MAX_LOGGED_LINES -> {
                             logged++
-                            CoreManager.appendLog("[${plugin.displayName}] $line")
+                            CoreManager.appendLog(
+                                "[${plugin.displayName}] ${CoreStatusLogSanitizer.sanitize(line)}",
+                            )
                         }
                         suppressed == 0 -> {
                             suppressed++
@@ -109,6 +118,8 @@ internal class PluginProcess(
         }
         if (current != null) {
             runCatching {
+                runCatching { current.outputStream.close() }
+                runCatching { current.inputStream.close() }
                 current.destroy()
                 if (!awaitExit(current, STOP_GRACE_MS)) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -119,6 +130,7 @@ internal class PluginProcess(
             }
         }
         runCatching { configFile.delete() }
+        extraFiles.forEach { file -> runCatching { file.delete() } }
         scope.cancel()
     }
 
@@ -135,11 +147,12 @@ internal class PluginProcess(
     private companion object {
         const val RESTART_BACKOFF_MS = 500L
         const val MAX_RESTART_BACKOFF_MS = 15_000L
-        const val STOP_GRACE_MS = 1_500L
-        const val EXIT_POLL_MS = 25L
+        const val STOP_GRACE_MS = 300L
+        const val EXIT_POLL_MS = 10L
 
         const val MAX_LOGGED_LINES = 60
 
         const val HEALTHY_RUN_MS = 60_000L
+        const val RESTART_SETTLE_MS = 250L
     }
 }

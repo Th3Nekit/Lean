@@ -1,6 +1,7 @@
 package com.th3web.lean.ui.screen.appearance
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,8 @@ import com.th3web.lean.ui.screen.languageLabel
 import com.th3web.lean.ui.screen.rememberAppearanceEditor
 import com.th3web.lean.ui.screen.rememberLook
 import com.th3web.lean.ui.theme.LeanColors
+import com.th3web.lean.ui.theme.LeanCorner
+import com.th3web.lean.ui.theme.LeanType
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
@@ -78,12 +81,67 @@ fun AppearanceSystemScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
         onBack,
         header = { AppearanceHeader(look, settings.appearancePreview) },
     ) {
-        KnobSegments(
-            tr("Фон приложения"),
-            listOf(tr("Ровный"), tr("Виньетка"), tr("Градиент"), tr("Зерно"), tr("Картинка")),
-            BG_STYLES.indexOf(settings.bgStyle).coerceAtLeast(0),
-        ) { i -> editor.edit { setBgStyle(BG_STYLES[i]) } }
-        KnobHint(tr("«Зерно» — едва заметный шум поверх фона: честное лекарство от полос на AMOLED-матрицах."))
+        LeanSectionLabel(tr("Фон приложения"))
+        val bgOptions = listOf(
+            "flat" to tr("Ровный"),
+            "vignette" to tr("Виньетка"),
+            "gradient" to tr("Градиент"),
+            "grain" to tr("Зерно"),
+            "snow" to tr("Снег"),
+            "image" to tr("Картинка"),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            bgOptions.chunked(3).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { (key, label) ->
+                        val selected = settings.bgStyle == key
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(LeanCorner.Card)
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.secondaryContainer else LeanColors.Surface,
+                                )
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) LeanColors.Accent else LeanColors.Outline,
+                                    shape = LeanCorner.Card,
+                                )
+                                .selectable(selected = selected, role = Role.RadioButton) {
+                                    editor.edit {
+                                        setBgStyle(key)
+                                        if (key == "snow" && !settings.nySnow) setNySnow(true)
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else LeanColors.TextPrimary,
+                                style = LeanType.chip,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        KnobHint(tr("«Снег» — зимний фон; сам снегопад, гирлянду и иней можно включать и настраивать отдельно поверх любого фона. «Зерно» убирает полосы на AMOLED."))
+
+        Spacer(Modifier.height(10.dp))
+        LeanGroup {
+            LeanNavItem(
+                LeanIcon.Cloud,
+                LeanColors.Accent,
+                tr("Новогоднее оформление"),
+                subtitle = tr("Настроить плотность и ветер снега, гирлянду и иней"),
+            ) { onNavigate(Routes.APPEARANCE_NEW_YEAR) }
+        }
 
         if (settings.bgStyle == "image") {
             BackgroundImagePicker(settings, editor)
@@ -185,7 +243,6 @@ private fun AppIconTile(key: String, label: String, selected: Boolean, onClick: 
 
 private val MinTileSize = 52.dp
 
-private val BG_STYLES = listOf("flat", "vignette", "gradient", "grain", "image")
 private val SYSBAR_INKS = listOf("auto", "light", "dark")
 
 @Composable

@@ -55,6 +55,8 @@ import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.net.LoadReading
 import com.th3web.lean.data.net.TransferVerdict
 import com.th3web.lean.data.parse.ShareLinks
+import com.th3web.lean.ui.icons.LeanIcon
+import com.th3web.lean.ui.icons.LeanIconImage
 import com.th3web.lean.ui.theme.LeanColors
 import com.th3web.lean.ui.theme.LeanCorner
 import com.th3web.lean.ui.theme.LeanMetrics
@@ -72,6 +74,8 @@ fun ServerRow(
     profile: Profile,
     selected: Boolean,
     onClick: () -> Unit,
+    onConnect: (() -> Unit)? = null,
+    live: Boolean = false,
     onDelete: (() -> Unit)? = null,
     nested: Boolean = false,
     onPing: (() -> Unit)? = null,
@@ -105,6 +109,7 @@ fun ServerRow(
         profile.outbound,
         LeanOptions.showTags,
         LeanOptions.serverTagKinds,
+        LeanColors.Accent,
         LeanColors.Ember,
         LeanColors.Blue,
         LeanColors.TextSecondary,
@@ -122,7 +127,7 @@ fun ServerRow(
     val outline = LeanMetrics.outlineWidth
     val titleLines = if (LeanOptions.textScale >= 110 || LeanOptions.serverRow == "detailed") 2 else 1
 
-    val hasMenu = onPing != null || onRename != null || onToggleFavorite != null ||
+    val hasMenu = onConnect != null || onPing != null || onRename != null || onToggleFavorite != null ||
         onToggleExcludeFromTest != null || onCopyLink != null || onDelete != null ||
         (onEditAwg != null && profile.outbound is Outbound.WireGuard)
     var menuOpen by remember { mutableStateOf(false) }
@@ -209,6 +214,22 @@ fun ServerRow(
 
     val contextMenu: @Composable () -> Unit = {
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            onConnect?.let { cb ->
+                DropdownMenuItem(
+                    text = { Text(if (live) tr("Переподключиться") else tr("Подключиться")) },
+                    leadingIcon = {
+                        LeanIconImage(
+                            LeanIcon.Power,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        cb()
+                    },
+                )
+            }
             onPing?.let { cb ->
                 DropdownMenuItem(
                     text = { Text(tr("Проверить пинг")) },
@@ -605,6 +626,19 @@ fun tagsFor(o: Outbound): List<ServerTag> {
         is Outbound.Olcrtc -> {
             security("XChaCha20")
             transport(o.provider.replaceFirstChar(Char::titlecase))
+        }
+        is Outbound.Auto -> {
+            tags[0] = ServerTag(tr("Авто"), TagKind.Protocol, LeanColors.Accent)
+            security(tr("%d узлов").format(o.nodes.size))
+            transport(
+                when (o.strategy.lowercase()) {
+                    "leastload" -> "LOAD"
+                    "roundrobin" -> "RR"
+                    "random" -> "RANDOM"
+                    "fallback" -> "FALLBACK"
+                    else -> "PING"
+                },
+            )
         }
     }
     return tags

@@ -11,6 +11,8 @@ import org.robolectric.annotation.Config
 import com.th3web.lean.data.AppearancePresets
 import com.th3web.lean.data.AppearanceRanges
 import com.th3web.lean.data.Settings
+import com.th3web.lean.data.decodeAppearance
+import com.th3web.lean.data.encode
 import com.th3web.lean.data.mergeInto
 
 @RunWith(RobolectricTestRunner::class)
@@ -159,5 +161,56 @@ class AppearanceSpineRobolectricTest {
         assertTrue("selection wash is a fraction after resolution", resolved.selectionWash in 0f..0.25f)
         LeanAppearance.apply(resolved)
         leanTypography(resolved)
+    }
+
+    @Test
+    fun newYearThemeUsesSnowBackdropAndRoundTripsAppearanceCode() {
+        val preset = AppearancePresets.NewYear
+        assertEquals("snow", preset.profile.bgStyle)
+        assertTrue(preset.profile.nySnow)
+        assertTrue(preset.profile.nyGarland)
+        assertTrue(preset.profile.nyFrost)
+        val settings = preset.profile.mergeInto(Settings())
+        val resolved = spec(settings)
+        assertEquals("snow", resolved.bgStyle)
+        assertTrue(resolved.nySnow)
+        assertTrue(resolved.nyGarland)
+        assertTrue(resolved.nyFrost)
+        val palette = leanPalette(resolved)
+        assertTrue(palette.scheme.primary != palette.scheme.onPrimary)
+        val decoded = decodeAppearance(preset.profile.encode())
+        assertEquals(preset.profile, decoded)
+    }
+
+    @Test
+    fun festiveControlsToggleIndependentlyAndClampOutOfRangeValues() {
+        val custom = Settings(
+            bgStyle = "image",
+            nySnow = true,
+            nySnowDensity = 999,
+            nySnowSize = 5,
+            nySnowSpeed = 500,
+            nySnowWind = -20,
+            nyGarland = false,
+            nyGarlandStyle = "unknown",
+            nyGarlandMode = "strobe",
+            nyGarlandBrightness = 1,
+            nyFrost = true,
+        )
+        val resolved = spec(custom)
+        assertEquals("image", resolved.bgStyle)
+        assertTrue(resolved.nySnow)
+        assertTrue(!resolved.nyGarland)
+        assertTrue(resolved.nyFrost)
+        assertEquals(AppearanceRanges.NY_SNOW_DENSITY_MAX, resolved.nySnowDensity)
+        assertEquals(AppearanceRanges.NY_SNOW_SIZE_MIN, resolved.nySnowSize)
+        assertEquals(AppearanceRanges.NY_SNOW_SPEED_MAX, resolved.nySnowSpeed)
+        assertEquals(AppearanceRanges.NY_SNOW_WIND_MIN, resolved.nySnowWind)
+        assertEquals("warm", resolved.nyGarlandStyle)
+        assertEquals("twinkle", resolved.nyGarlandMode)
+        assertEquals(AppearanceRanges.NY_GARLAND_BRIGHTNESS_MIN, resolved.nyGarlandBrightness)
+        assertTrue(bulbIntensity("steady", 0, 12, 0f) in 0f..1f)
+        assertTrue(bulbIntensity("wave", 3, 12, 1.5f) in 0f..1f)
+        assertTrue(bulbIntensity("twinkle", 7, 12, 2.3f) in 0f..1f)
     }
 }

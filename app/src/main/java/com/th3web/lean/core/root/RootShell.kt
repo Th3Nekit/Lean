@@ -1,5 +1,6 @@
 package com.th3web.lean.core.root
 
+import android.os.Build
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -61,14 +62,29 @@ object RootShell {
                 writer.write("\nexit \$?\n")
             }
         }
-        val finished = runCatching { process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        val finished = awaitProcess(process, timeoutMs)
         if (!finished) {
-            process.destroyForcibly()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                process.destroyForcibly()
+            } else {
+                process.destroy()
+            }
             reader.join(500)
             return Result(TIMED_OUT, synchronized(output) { output.toString() } + "timeout")
         }
         reader.join(1_000)
         return Result(process.exitValue(), synchronized(output) { output.toString() })
+    }
+
+    private fun awaitProcess(process: Process, timeoutMs: Long): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return runCatching { process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        }
+        val waiter = thread(name = "lean-su-wait", isDaemon = true) {
+            runCatching { process.waitFor() }
+        }
+        runCatching { waiter.join(timeoutMs) }
+        return !waiter.isAlive
     }
 
     private const val EXEC_FAILED = 127

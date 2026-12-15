@@ -3,6 +3,7 @@ package com.th3web.lean.core
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import java.util.concurrent.CopyOnWriteArrayList
 
 object LeanForeground {
     @Volatile
@@ -10,18 +11,30 @@ object LeanForeground {
         private set
 
     private var started = 0
+    private val listeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+    fun addListener(listener: (Boolean) -> Unit): () -> Unit {
+        listeners += listener
+        return { listeners.remove(listener) }
+    }
+
+    private fun setVisible(nowVisible: Boolean) {
+        if (visible == nowVisible) return
+        visible = nowVisible
+        listeners.forEach { listener -> runCatching { listener(nowVisible) } }
+    }
 
     fun track(application: Application) {
         application.registerActivityLifecycleCallbacks(
             object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityStarted(activity: Activity) {
                     started++
-                    visible = true
+                    setVisible(true)
                 }
 
                 override fun onActivityStopped(activity: Activity) {
                     started = (started - 1).coerceAtLeast(0)
-                    visible = started > 0
+                    setVisible(started > 0)
                 }
 
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

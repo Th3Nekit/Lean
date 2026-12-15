@@ -107,4 +107,35 @@ class ReconcileTest {
         assertTrue(p.favorite)
         assertEquals(AmneziaParams(jc = 4), (p.outbound as Outbound.WireGuard).awg)
     }
+
+    @Test fun ipMigrationWithSameUniqueNamePreservesIdAndClearsStaleLatency() {
+        val r = repo()
+        val old = listOf(
+            Profile(
+                id = "nl-id",
+                name = "NL Main",
+                outbound = vless("10.0.0.1"),
+                latencyMs = 88,
+                createdAt = 500L,
+                favorite = true,
+            ),
+        )
+        val fresh = listOf(
+            Profile(name = "NL Main", outbound = vless("10.0.0.99")),
+        )
+        val reconciled = r.reconcile(old, fresh)
+        assertEquals(1, reconciled.size)
+        val p = reconciled.single()
+        assertEquals("nl-id", p.id)
+        assertTrue(p.favorite)
+        assertEquals(500L, p.createdAt)
+        assertNull(p.latencyMs)
+        assertEquals("10.0.0.99", p.outbound.server)
+
+        val diff = SubscriptionDiffEngine.compute("sub", "Lean", old, reconciled)
+        assertTrue(diff.added.isEmpty())
+        assertTrue(diff.removed.isEmpty())
+        assertEquals(1, diff.updated.size)
+        assertEquals(listOf("адрес"), diff.updated.single().changes)
+    }
 }

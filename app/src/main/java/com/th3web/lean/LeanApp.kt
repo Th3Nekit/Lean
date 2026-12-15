@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.th3web.lean.core.LeanForeground
+import com.th3web.lean.core.LocalProxyAuth
 import com.th3web.lean.core.SubscriptionRefreshWorker
 import com.th3web.lean.data.ClientSpoof
 import com.th3web.lean.data.HwId
@@ -34,6 +35,7 @@ class LeanApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        LocalProxyAuth.install()
         CrashReporter.install(this)
         LeanPower.start(this)
         LeanForeground.track(this)

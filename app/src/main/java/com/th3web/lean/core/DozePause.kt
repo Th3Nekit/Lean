@@ -5,6 +5,7 @@ import com.th3web.lean.core.engine.NekoBox
 internal class DozePause(
     private val box: () -> NekoBox?,
     private val enabled: () -> Boolean,
+    private val onWake: () -> Unit = {},
 ) {
     @Volatile
     var paused: Boolean = false
@@ -35,5 +36,6 @@ internal class DozePause(
         paused = wanted
         val current = box() ?: return
         runCatching { if (wanted) current.sleep() else current.wake() }
+        if (!wanted) runCatching { onWake() }
     }
 }

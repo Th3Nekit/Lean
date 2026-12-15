@@ -102,14 +102,18 @@ object CoreManager {
 
     @Volatile private var protectHook: ((java.io.FileDescriptor) -> Unit)? = null
     @Volatile private var resolveHook: ((String) -> java.net.InetAddress)? = null
+    @Volatile private var protectSocketHook: ((java.net.Socket) -> Boolean)? = null
     val probeProtect: ((java.io.FileDescriptor) -> Unit)? get() = protectHook
     val probeResolve: ((String) -> java.net.InetAddress)? get() = resolveHook
+    val probeProtectSocket: ((java.net.Socket) -> Boolean)? get() = protectSocketHook
     internal fun setProtectHook(
         hook: ((java.io.FileDescriptor) -> Unit)?,
         resolver: ((String) -> java.net.InetAddress)? = null,
+        socketProtector: ((java.net.Socket) -> Boolean)? = null,
     ) {
         protectHook = hook
         resolveHook = resolver
+        protectSocketHook = socketProtector
     }
 
     @Volatile var tunnelProxy: java.net.Proxy? = null
@@ -166,6 +170,13 @@ object CoreManager {
         "operation was canceled",
         "context deadline exceeded",
         "i/o timeout",
+        "unexpected eof",
+        "connection reset",
+        "broken pipe",
+        "status 502",
+        "status 503",
+        "status 504",
+        "failed to dial",
     )
 
     private fun countFailures(lines: List<String>) {

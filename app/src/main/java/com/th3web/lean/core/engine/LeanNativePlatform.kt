@@ -125,7 +125,10 @@ object NekoNativeRuntime {
 
     fun ensureInitialized(context: Context): LocalDNSTransport = synchronized(lock) {
         val appContext = context.applicationContext
-        val processResolver = resolver ?: LocalResolver(ActiveNativeService::currentNetwork).also {
+        val processResolver = resolver ?: LocalResolver(
+            underlyingNetwork = ActiveNativeService::currentNetwork,
+            vpnActive = { ActiveNativeService.currentOrNull() != null },
+        ).also {
             resolver = it
         }
         if (!initialized.get()) {

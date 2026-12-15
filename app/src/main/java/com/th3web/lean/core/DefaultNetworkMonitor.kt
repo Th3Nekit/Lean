@@ -53,6 +53,16 @@ class DefaultNetworkMonitor(context: Context) : AutoCloseable {
             }
 
             override fun onLost(network: Network) {
+                val fallback = manager.activeNetwork?.takeIf {
+                    it != network && isUsablePhysicalNetwork(it)
+                }
+                if (fallback != null) {
+                    val props = manager.getLinkProperties(fallback)
+                    if (props?.interfaceName?.isNotBlank() == true) {
+                        publish(registration, fallback, props)
+                        return
+                    }
+                }
                 val notify = synchronized(lock) {
                     if (!callbackGate.accepts(registration) ||
                         !state.lost(network.handleCompat())

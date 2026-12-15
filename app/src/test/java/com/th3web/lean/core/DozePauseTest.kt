@@ -106,4 +106,17 @@ class DozePauseTest {
 
         assertTrue("state still tracks, it just cannot deliver", doze.paused)
     }
+
+    @Test
+    fun wakingFromDozeInvokesOnWakeCallback() {
+        var wakes = 0
+        val doze = DozePause(box = { box }, enabled = { enabled }, onWake = { wakes++ })
+
+        doze.idleChanged(deviceIdle = true)
+        assertEquals(0, wakes)
+        doze.idleChanged(deviceIdle = false)
+        assertEquals(1, wakes)
+        doze.idleChanged(deviceIdle = false)
+        assertEquals(1, wakes)
+    }
 }

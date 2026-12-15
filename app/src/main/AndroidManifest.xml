@@ -4,39 +4,21 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- requestNetwork() on API 28–30 for best-underlying-network tracking. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Partial wake lock held while a tunnel is up («Не давать системе усыплять
-         туннель», on by default, see core/TunnelWakeLock.kt). A foreground service
-         survives being backgrounded but not the CPU sleeping: in Doze the core's
-         keepalives, rekeys and heartbeats are coalesced into maintenance windows minutes
-         apart, the far end drops the session, and the user finds the VPN off with nothing
-         in between. This is the sanctioned way to say that work must keep ticking. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Auto-connect after a device reboot (gated by the autoConnect setting). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Lets «Работа в фоне» open the exemption request directly instead of dumping the
-         user in the system battery list. Doze (and the vendor layers above it) will
-         freeze this process despite the foreground service, which reads as the tunnel
-         dropping on its own. Distributed outside Play, where this permission is
-         restricted; a VPN is an allowed use case there in any event. -->
     <uses-permission
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         tools:ignore="BatteryLife" />
 
-    <!-- Per-app split-tunnel picker: list every installed package holding the
-         INTERNET permission (background/companion apps route traffic without a
-         launcher entry). Personal-use build, not a Play Store release, so the
-         broad QUERY_ALL_PACKAGES visibility permission is acceptable here. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Launcher-app visibility kept as belt-and-braces alongside QUERY_ALL_PACKAGES. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -44,10 +26,6 @@
         </intent>
     </queries>
 
-    <!-- Automation guard: third-party senders (Tasker etc.) declare this
-         normal-level permission to drive AutomationReceiver; it is granted
-         automatically at install. ${applicationId} keeps the debug build
-         (com.th3web.lean.debug) from colliding with release on one device. -->
     <permission
         android:name="${applicationId}.permission.AUTOMATION"
         android:protectionLevel="normal" />
@@ -66,22 +44,11 @@
         android:theme="@style/Theme.Lean"
         tools:targetApi="33">
 
-        <!-- The MAIN/LAUNCHER entry lives on the Icon* activity-aliases BELOW
-             (launcher-icon picker), NOT here: the VPN notification, the QS tile
-             and shortcuts.xml all address .MainActivity EXPLICITLY, so this
-             component must stay permanently enabled — only the aliases flip
-             enabled state (core/AppIcon.kt). -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.Lean">
-            <!-- Deep links: lean://connect | lean://disconnect | lean://toggle
-                 (also the launcher shortcuts' route into the app), plus the
-                 subscription-import links handed out in Telegram:
-                   lean://import-sub?url=<enc>&name=<opt>
-                   lean://install-config/?url=<enc>      (Hiddify-style alias)
-                 BROWSABLE is what lets these open from a browser / Telegram tap. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -93,24 +60,12 @@
                 <data android:host="import-sub" />
                 <data android:host="install-config" />
             </intent-filter>
-            <!-- QS tile long-press target: open the app at Home (not Settings).
-                 Android routes a long-press on the tile to this action. -->
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
-        <!-- Launcher-icon variants ("Иконка приложения" picker). Exactly ONE
-             alias is enabled at any time — IconDefault from the manifest, the
-             alternates via PackageManager.setComponentEnabledSetting
-             (core/AppIcon.kt enables the new one BEFORE disabling the rest, so
-             the launcher entry never vanishes). Alias names expand against the
-             com.th3web.lean namespace, not the applicationId — keep them in sync
-             with AppIcon.ALIASES. Static launcher shortcuts attach to whichever
-             component carries MAIN/LAUNCHER, hence the shortcuts meta-data is
-             repeated on every alias; the shortcut intents keep targeting
-             .MainActivity (always enabled). -->
         <activity-alias
             android:name=".IconDefault"
             android:enabled="true"
@@ -502,14 +457,6 @@
                 android:resource="@xml/shortcuts" />
         </activity-alias>
 
-        <!-- External automation (Tasker / MacroDroid / adb). Since Android 8
-             implicit broadcasts are not delivered to manifest receivers, so
-             senders must address the component explicitly, e.g.:
-               adb shell am broadcast \
-                 -n com.th3web.lean/.core.AutomationReceiver \
-                 -a com.th3web.lean.CONNECT
-             Action strings are literals on purpose: the manifest cannot
-             reference Kotlin consts. Keep in sync with core/AutomationReceiver.kt. -->
         <receiver
             android:name=".core.AutomationReceiver"
             android:exported="true"
@@ -520,10 +467,6 @@
                 <action android:name="com.th3web.lean.TOGGLE" />
                 <action android:name="com.th3web.lean.STATUS" />
             </intent-filter>
-            <!-- Auto-connect after reboot. The system is the broadcaster for
-                 these, so the AUTOMATION android:permission guard above does not
-                 block them (it only constrains third-party senders). The handler
-                 still no-ops unless the autoConnect setting is on. -->
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
@@ -534,7 +477,8 @@
             android:name=".core.LeanVpnService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
-            android:permission="android.permission.BIND_VPN_SERVICE">
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:stopWithTask="false">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>

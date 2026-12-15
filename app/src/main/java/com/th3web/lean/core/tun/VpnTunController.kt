@@ -6,6 +6,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -100,25 +101,32 @@ class VpnTunController(
         }
     }
 
-    fun closeDetachedFd(generation: Long, fd: Int) = serialized {
-        ownership.requireCurrent(generation)
-        check(fd >= 0) { "Detached TUN fd is invalid" }
-        ParcelFileDescriptor.adoptFd(fd).close()
+    fun closeDetachedFd(generation: Long, fd: Int) {
+        serialized {
+            ownership.requireCurrent(generation)
+            check(fd >= 0) { "Detached TUN fd is invalid" }
+        }
+        closeBounded("lean-tun-close") { ParcelFileDescriptor.adoptFd(fd).close() }
     }
 
-    fun closeGeneration(generation: Long) = serialized {
-        if (!ownership.closeGeneration(generation)) return@serialized
-        lease?.close()
-        lease = null
-        policy = null
-        underlyingNetwork = null
+    fun closeGeneration(generation: Long) {
+        val closing = serialized {
+            if (!ownership.closeGeneration(generation)) return@serialized null
+            val current = lease
+            lease = null
+            policy = null
+            underlyingNetwork = null
+            current
+        } ?: return
+        closeLeaseBounded(closing)
     }
 
     override fun close() {
+        var closing: TunLease? = null
         val cleanup = executor.submit {
             onOwnerThread.set(true)
             try {
-                lease?.close()
+                closing = lease
                 lease = null
                 policy = null
                 underlyingNetwork = null
@@ -129,6 +137,7 @@ class VpnTunController(
         }
         runCatching { cleanup.get(CLOSE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
             .onFailure { cleanup.cancel(true) }
+        closing?.let { closeLeaseBounded(it) }
         executor.shutdownNow()
     }
 
@@ -250,6 +259,35 @@ class VpnTunController(
             IpPrefix("192.168.0.0", 16),
         )
     }
+}
+
+internal const val LEASE_CLOSE_WAIT_MS = 200L
+
+internal fun closeLeaseBounded(
+    target: TunLease,
+    waitMs: Long = LEASE_CLOSE_WAIT_MS,
+): Boolean = closeBounded("lean-tun-close", waitMs) { target.close() }
+
+internal fun closeBounded(
+    threadName: String,
+    waitMs: Long = LEASE_CLOSE_WAIT_MS,
+    block: () -> Unit,
+): Boolean {
+    val done = CountDownLatch(1)
+    Thread(
+        {
+            try {
+                runCatching(block)
+            } finally {
+                done.countDown()
+            }
+        },
+        threadName,
+    ).apply {
+        isDaemon = true
+        start()
+    }
+    return runCatching { done.await(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
 }
 
 internal class TunGenerationOwnership {

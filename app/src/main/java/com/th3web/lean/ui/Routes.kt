@@ -30,6 +30,7 @@ object Routes {
     const val APPEARANCE_HOME = "settings/appearance/home"
     const val APPEARANCE_SERVERS = "settings/appearance/servers"
     const val APPEARANCE_MOTION = "settings/appearance/motion"
+    const val APPEARANCE_NEW_YEAR = "settings/appearance/new_year"
     const val APPEARANCE_SYSTEM = "settings/appearance/system"
     const val APPEARANCE_LAB = "settings/appearance/lab"
     const val APPEARANCE_ROLES = "settings/appearance/roles"

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -16,7 +17,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.th3web.lean.core.engine.NekoBox
 import com.th3web.lean.core.engine.TrafficAccumulator
+import com.th3web.lean.data.AutoPick
 import com.th3web.lean.data.model.Profile
+import com.th3web.lean.data.net.ConnectionChecker
 import com.th3web.lean.ui.tr
 
 class CoreStatusClient(
@@ -31,45 +34,59 @@ class CoreStatusClient(
     private val requestRestart: () -> Unit = {},
     private val verifyTransfer: suspend () -> Boolean? = { null },
     private val onHealthy: () -> Unit = {},
+    private val probeUrls: () -> List<String> = { ConnectionChecker.probeUrls(TEST_URL) },
+    private val isAutoGroup: Boolean = false,
 ) {
     private val job = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(Dispatchers.IO + job)
+    private val probeJob = SupervisorJob(parentScope.coroutineContext[Job])
+    private val probeScope = CoroutineScope(Dispatchers.IO + probeJob)
     private val closed = AtomicBoolean(false)
     private val selectionRevision = AtomicLong()
     private val accumulator = TrafficAccumulator(System.nanoTime())
-    private val logTail = NativeLogTail(File(cacheDir, "neko.log"))
+    private val logTail = NativeLogTail(File(cacheDir, "neko.log"), startAtEnd = true)
     private val stall = TunnelStallWatch()
+    private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
 
     private val health = TunnelHealthCheck()
+    private val autoFirstTag = AutoPick.candidates(profiles).firstOrNull()?.let { "node-${it.id}" }.orEmpty()
+
     private val nodes = profiles.map { profile ->
         OutboundNode(
             tag = "node-${profile.id}",
             type = profile.outbound.protocol,
             delayMs = null,
+            name = profile.name,
         )
     }
 
     fun start(profileId: String) {
         CoreManager.setGroups(
-            if (nodes.size > 1) {
-                listOf(
+            when {
+                (isAutoGroup || profileId == CoreManager.AUTO_PROFILE_ID) && nodes.isNotEmpty() -> listOf(
                     OutboundGroupState(
-                        tag = if (profileId == CoreManager.AUTO_PROFILE_ID) "auto" else "proxy",
-                        selected = if (profileId == CoreManager.AUTO_PROFILE_ID) nodes.firstOrNull()?.tag.orEmpty()
-                        else "node-$profileId",
+                        tag = "auto",
+                        selected = autoFirstTag,
                         items = nodes,
+                        confirmed = nodes.size == 1,
                     ),
                 )
-            } else {
-                emptyList()
+                nodes.size > 1 -> listOf(
+                    OutboundGroupState(
+                        tag = "proxy",
+                        selected = "node-$profileId",
+                        items = nodes,
+                        confirmed = true,
+                    ),
+                )
+                else -> emptyList()
             },
         )
         CoreManager.setRetestHook {
             if (isLive()) {
-                scope.launch {
+                probeScope.launch {
                     val revision = selectionRevision.get()
-                    val measured = runCatching { box.urlTest(TEST_URL, TEST_TIMEOUT_MS) }
-                        .getOrDefault(-1)
+                    val measured = probeTunnelReachability(TEST_TIMEOUT_MS)
                     if (!isLive() || selectionRevision.get() != revision) return@launch
                     CoreManager.setGroups(
                         CoreManager.groups.value.map { group ->
@@ -122,9 +139,16 @@ class CoreStatusClient(
                 if (sample.downlinkTotal > lastDownlinkTotal) {
                     lastDownlinkTotal = sample.downlinkTotal
                     lastDownlinkAtNanos = System.nanoTime()
+                    if (suspectSinceNanos != null || health.failures > 0) {
+                        suspectSinceNanos = null
+                        health.reset()
+                        onHealthy()
+                    }
                 }
                 maybeProbeHealth()
-                delay(if (LeanForeground.visible) STATUS_INTERVAL_MS else STATUS_IDLE_INTERVAL_MS)
+                trackLiveNode()
+                val intervalMs = if (LeanForeground.visible) STATUS_INTERVAL_MS else STATUS_IDLE_INTERVAL_MS
+                withTimeoutOrNull(intervalMs) { wakeChannel.receiveCatching() }
             }
         }
         scope.launch {
@@ -133,6 +157,107 @@ class CoreStatusClient(
                 delay(if (LeanForeground.visible) LOG_INTERVAL_MS else LOG_IDLE_INTERVAL_MS)
             }
         }
+    }
+
+    private var nodeStatsTick = 0
+
+    internal fun trackLiveNode() {
+        val currentGroups = CoreManager.groups.value
+        val auto = currentGroups.firstOrNull { it.tag == "auto" } ?: return
+        if (nodes.size < 2) return
+        val cadence = if (auto.confirmed) NODE_STATS_EVERY else 1
+        if (nodeStatsTick++ % cadence != 0) return
+        var liveTag: String? = null
+        var liveBytes = 0L
+        nodes.forEach { node ->
+            val moved = runCatching { box.queryStats(node.tag, "uplink") }.getOrDefault(0L) +
+                runCatching { box.queryStats(node.tag, "downlink") }.getOrDefault(0L)
+            if (moved > liveBytes) {
+                liveBytes = moved
+                liveTag = node.tag
+            }
+        }
+        val tag = liveTag ?: return
+        if (!isLive()) return
+        val groups = CoreManager.groups.value
+        val latest = groups.firstOrNull { it.tag == "auto" } ?: return
+        if (latest.selected == tag && latest.confirmed) return
+        if (latest.selected != tag) selectionRevision.incrementAndGet()
+        CoreManager.setGroups(
+            groups.map { group ->
+                if (group.tag == "auto") group.copy(selected = tag, confirmed = true) else group
+            },
+        )
+    }
+
+    fun onForegroundResumed() {
+        if (!isLive()) return
+        wakeChannel.trySend(Unit)
+        onWakeFromIdle(forceProbe = false)
+    }
+
+    fun onWakeFromIdle(forceProbe: Boolean = false) {
+        if (!canProbeHealth()) return
+        val now = System.nanoTime()
+        val silentTooLong = now - lastDownlinkAtNanos >= WAKE_PROBE_SILENCE_MS * 1_000_000L
+        if (!forceProbe && !silentTooLong && suspectSinceNanos == null) return
+        if (!probing.compareAndSet(false, true)) return
+        lastProbeAtNanos = now
+        wakeChannel.trySend(Unit)
+        probeScope.launch {
+            try {
+                runWakeProbe()
+            } finally {
+                probing.set(false)
+            }
+        }
+    }
+
+    internal suspend fun runWakeProbe() {
+        if (!canProbeHealth()) return
+        val revision = selectionRevision.get()
+        val measured = withContext(Dispatchers.IO) {
+            probeTunnelReachability(WAKE_PROBE_TIMEOUT_MS)
+        }
+        if (!canProbeHealth() || selectionRevision.get() != revision) return
+        if (measured >= 0) {
+            lastDownlinkAtNanos = System.nanoTime()
+            suspectSinceNanos = null
+            health.reset()
+            onHealthy()
+            return
+        }
+        CoreManager.appendLog(tr("⚠ после сна туннель не отвечает — сбрасываю соединения и DNS"))
+        suspectSinceNanos = System.nanoTime()
+        runCatching { box.resetNetwork() }
+            .onFailure { error ->
+                CoreManager.appendLog(
+                    tr("⚠ сброс не удался: %s")
+                        .format(error.message ?: error.javaClass.simpleName),
+                )
+            }
+        if (health.onProbe(ok = false) == TunnelHealthCheck.Action.Restart) {
+            CoreManager.appendLog(tr("↻ сброс не помог — перезапускаю подключение"))
+            runCatching { requestRestart() }
+        }
+    }
+
+    fun onNetworkHandover() {
+        if (!isLive()) return
+        health.reset()
+        stall.reset()
+        suspectSinceNanos = null
+        nodeStatsTick = 0
+        wakeChannel.trySend(Unit)
+        if (nodes.size < 2) return
+        val groups = CoreManager.groups.value
+        val auto = groups.firstOrNull { it.tag == "auto" } ?: return
+        if (!auto.confirmed) return
+        CoreManager.setGroups(
+            groups.map { group ->
+                if (group.tag == "auto") group.copy(confirmed = false) else group
+            },
+        )
     }
 
     private var lastDownlinkTotal = 0L
@@ -160,7 +285,7 @@ class CoreStatusClient(
             return
         }
         lastProbeAtNanos = now
-        scope.launch {
+        probeScope.launch {
             try {
                 runProbe()
             } finally {
@@ -169,12 +294,21 @@ class CoreStatusClient(
         }
     }
 
-    private suspend fun runProbe() {
+    private fun probeTunnelReachability(timeoutMs: Int): Int {
+        val urls = probeUrls().take(MAX_HEALTH_PROBE_URLS)
+        if (urls.isEmpty()) return runCatching { box.urlTest(TEST_URL, timeoutMs) }.getOrDefault(-1)
+        for (url in urls) {
+            val measured = runCatching { box.urlTest(url, timeoutMs) }.getOrDefault(-1)
+            if (measured >= 0) return measured
+        }
+        return -1
+    }
+
+    internal suspend fun runProbe() {
         if (!canProbeHealth()) return
         val revision = selectionRevision.get()
         val measured = withContext(Dispatchers.IO) {
-            runCatching { box.urlTest(TEST_URL, TunnelHealthCheck.PROBE_TIMEOUT_MS) }
-                .getOrDefault(-1)
+            probeTunnelReachability(TunnelHealthCheck.PROBE_TIMEOUT_MS)
         }
         if (!canProbeHealth() || selectionRevision.get() != revision) {
             health.reset()
@@ -188,9 +322,15 @@ class CoreStatusClient(
         } catch (error: Exception) {
             null
         }
-        if (!canProbeHealth() || selectionRevision.get() != revision || survived == null) {
+        if (!canProbeHealth() || selectionRevision.get() != revision) {
             health.reset()
             suspectSinceNanos = null
+            return
+        }
+        if (survived == null) {
+            health.reset()
+            suspectSinceNanos = null
+            onHealthy()
             return
         }
         suspectSinceNanos = if (survived) null else System.nanoTime()
@@ -229,7 +369,7 @@ class CoreStatusClient(
         CoreManager.setGroups(
             CoreManager.groups.value.map { group ->
                 if (group.tag == tag || group.tag == "auto" && tag == "proxy") {
-                    group.copy(selected = selected)
+                    group.copy(selected = selected, confirmed = true)
                 } else {
                     group
                 }
@@ -241,7 +381,9 @@ class CoreStatusClient(
         if (!closed.compareAndSet(false, true)) return
         CoreManager.setRetestHook(null)
         CoreManager.setClearNativeLogsHook(null)
+        probeJob.cancel()
         job.cancel()
+        wakeChannel.close()
         withTimeoutOrNull(CLOSE_JOIN_TIMEOUT_MS) { job.join() }
         CoreManager.setGroups(emptyList())
         CoreManager.setTraffic(TrafficStats())
@@ -254,37 +396,81 @@ class CoreStatusClient(
     private companion object {
         const val STATUS_INTERVAL_MS = 1_000L
         const val LOG_INTERVAL_MS = 500L
+        const val NODE_STATS_EVERY = 5
 
         const val STATUS_IDLE_INTERVAL_MS = 10_000L
         const val LOG_IDLE_INTERVAL_MS = 8_000L
         const val TEST_TIMEOUT_MS = 10_000
+        const val WAKE_PROBE_TIMEOUT_MS = 4_000
+        const val WAKE_PROBE_SILENCE_MS = 30_000L
         const val TEST_URL = "https://www.gstatic.com/generate_204"
+        const val MAX_HEALTH_PROBE_URLS = 2
         const val CLOSE_JOIN_TIMEOUT_MS = 300L
     }
 }
 
-internal class NativeLogTail(private val file: File) {
-    private var offset = 0L
+internal class NativeLogTail(
+    private val file: File,
+    startAtEnd: Boolean = false,
+) {
+    private var offset = if (startAtEnd && file.isFile) file.length() else 0L
 
     fun readNewLines(): List<String> {
         if (!file.isFile) return emptyList()
         val length = file.length()
-        if (length < offset) offset = 0
+        if (length < offset) offset = 0L
         if (length == offset) return emptyList()
         return runCatching {
             RandomAccessFile(file, "r").use { input ->
-                input.seek(offset)
-                val lines = buildList {
-                    while (true) {
-                        val line = input.readLine() ?: break
-                        add(
-                            CoreStatusLogSanitizer.sanitize(
-                                line.toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8),
-                            ),
+                var start = offset
+                var skippedPrefix = false
+                if (length - start > MAX_INCREMENTAL_READ_BYTES) {
+                    start = length - MAX_INCREMENTAL_READ_BYTES
+                    skippedPrefix = true
+                }
+                input.seek(start)
+                val toRead = (length - start).toInt().coerceAtLeast(0)
+                if (toRead == 0) return@use emptyList()
+                val bytes = ByteArray(toRead)
+                var filled = 0
+                while (filled < toRead) {
+                    if (Thread.currentThread().isInterrupted) return@use emptyList()
+                    val count = input.read(bytes, filled, toRead - filled)
+                    if (count <= 0) break
+                    filled += count
+                }
+                if (filled == 0) return@use emptyList()
+                var pos = 0
+                if (skippedPrefix) {
+                    while (pos < filled && bytes[pos] != '\n'.code.toByte()) pos++
+                    if (pos < filled) pos++
+                }
+                val lines = ArrayList<String>()
+                var lineStart = pos
+                var consumed = pos
+                while (pos < filled) {
+                    if (bytes[pos] == '\n'.code.toByte()) {
+                        var lineEnd = pos
+                        if (lineEnd > lineStart && bytes[lineEnd - 1] == '\r'.code.toByte()) lineEnd--
+                        lines += CoreStatusLogSanitizer.sanitize(
+                            String(bytes, lineStart, lineEnd - lineStart, Charsets.UTF_8),
                         )
+                        pos++
+                        lineStart = pos
+                        consumed = pos
+                    } else {
+                        pos++
                     }
                 }
-                offset = input.filePointer
+                if (lineStart < filled) {
+                    var lineEnd = filled
+                    if (lineEnd > lineStart && bytes[lineEnd - 1] == '\r'.code.toByte()) lineEnd--
+                    lines += CoreStatusLogSanitizer.sanitize(
+                        String(bytes, lineStart, lineEnd - lineStart, Charsets.UTF_8),
+                    )
+                    consumed = filled
+                }
+                offset = start + consumed
                 lines
             }
         }.getOrDefault(emptyList())
@@ -312,16 +498,43 @@ internal class NativeLogTail(private val file: File) {
         if (!file.isFile || maxLines <= 0) return emptyList()
         return runCatching {
             RandomAccessFile(file, "r").use { input ->
-                val start = (input.length() - MAX_FAILURE_TAIL_BYTES).coerceAtLeast(0)
+                val length = input.length()
+                val start = (length - MAX_FAILURE_TAIL_BYTES).coerceAtLeast(0L)
                 input.seek(start)
-                if (start > 0) input.readLine()
+                val toRead = (length - start).toInt().coerceAtLeast(0)
+                if (toRead == 0) return@use emptyList()
+                val bytes = ByteArray(toRead)
+                input.readFully(bytes)
+                var pos = 0
+                if (start > 0L) {
+                    while (pos < toRead && bytes[pos] != '\n'.code.toByte()) pos++
+                    if (pos < toRead) pos++
+                }
                 val lines = ArrayDeque<String>(maxLines)
-                while (true) {
-                    val line = input.readLine() ?: break
+                var lineStart = pos
+                while (pos < toRead) {
+                    if (bytes[pos] == '\n'.code.toByte()) {
+                        var lineEnd = pos
+                        if (lineEnd > lineStart && bytes[lineEnd - 1] == '\r'.code.toByte()) lineEnd--
+                        if (lines.size == maxLines) lines.removeFirst()
+                        lines.addLast(
+                            CoreStatusLogSanitizer.sanitize(
+                                String(bytes, lineStart, lineEnd - lineStart, Charsets.UTF_8),
+                            ),
+                        )
+                        pos++
+                        lineStart = pos
+                    } else {
+                        pos++
+                    }
+                }
+                if (lineStart < toRead) {
+                    var lineEnd = toRead
+                    if (lineEnd > lineStart && bytes[lineEnd - 1] == '\r'.code.toByte()) lineEnd--
                     if (lines.size == maxLines) lines.removeFirst()
                     lines.addLast(
                         CoreStatusLogSanitizer.sanitize(
-                            line.toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8),
+                            String(bytes, lineStart, lineEnd - lineStart, Charsets.UTF_8),
                         ),
                     )
                 }
@@ -331,6 +544,7 @@ internal class NativeLogTail(private val file: File) {
     }
 
     private companion object {
+        const val MAX_INCREMENTAL_READ_BYTES = 64L * 1024L
         const val MAX_FAILURE_TAIL_BYTES = 128L * 1024L
     }
 }
@@ -350,17 +564,32 @@ internal object CoreStatusLogSanitizer {
     )
 
     fun sanitize(line: String): String {
-        var result = line.take(MAX_LOG_LINE_LENGTH)
-        result = authenticationHeader.replace(result) { match ->
-            "${match.groupValues[1]}${match.groupValues[2]}$REDACTED"
+        var result = if (line.length > MAX_LOG_LINE_LENGTH) line.substring(0, MAX_LOG_LINE_LENGTH) else line
+        val sessionSecret = LocalProxyAuth.password
+        if (sessionSecret.isNotEmpty() && result.contains(sessionSecret)) {
+            result = result.replace(sessionSecret, REDACTED)
         }
-        result = vpnShareUri.replace(result, REDACTED)
-        result = uriUserInfo.replace(result) { match ->
-            "${match.groupValues[1]}$REDACTED@"
+        val hasColon = result.indexOf(':') >= 0
+        val hasEquals = result.indexOf('=') >= 0
+        if (hasColon && result.contains("://")) {
+            result = vpnShareUri.replace(result, REDACTED)
+            if (result.indexOf('@') >= 0) {
+                result = uriUserInfo.replace(result) { match ->
+                    "${match.groupValues[1]}$REDACTED@"
+                }
+            }
         }
-        return sensitiveAssignment.replace(result) { match ->
-            "${match.groupValues[1]}$REDACTED"
+        if (hasColon && (result.contains("auth", ignoreCase = true) || result.contains("cookie", ignoreCase = true))) {
+            result = authenticationHeader.replace(result) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}$REDACTED"
+            }
         }
+        if (hasColon || hasEquals) {
+            result = sensitiveAssignment.replace(result) { match ->
+                "${match.groupValues[1]}$REDACTED"
+            }
+        }
+        return result
     }
 }
 

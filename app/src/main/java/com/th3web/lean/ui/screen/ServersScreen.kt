@@ -3,7 +3,13 @@ package com.th3web.lean.ui.screen
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
@@ -26,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -76,6 +84,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -85,8 +97,11 @@ import com.th3web.lean.core.CoreManager
 import com.th3web.lean.core.ServerPing
 import com.th3web.lean.core.UrlTestPinger
 import com.th3web.lean.core.VpnState
+import com.th3web.lean.data.AutoPick
 import com.th3web.lean.data.Settings
+import com.th3web.lean.data.SubscriptionDiff
 import com.th3web.lean.data.model.Folder
+import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.model.Subscription
 import com.th3web.lean.data.net.PingState
@@ -104,6 +119,7 @@ import com.th3web.lean.ui.components.LeanBadge
 import com.th3web.lean.ui.components.PingGlyph
 import com.th3web.lean.ui.components.ServerRow
 import com.th3web.lean.ui.components.SubscriptionCard
+import com.th3web.lean.ui.components.SubscriptionDiffSheet
 import com.th3web.lean.ui.components.SubscriptionHwidHint
 import com.th3web.lean.ui.components.SubscriptionServerRow
 import com.th3web.lean.ui.components.TelegramPromoBanner
@@ -134,7 +150,11 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
+fun ServersScreen(
+    onBack: () -> Unit,
+    onNavigate: (String) -> Unit = {},
+    onConnect: (String) -> Unit = {},
+) {
     val app = LeanApp.instance
     val store by app.profiles.state.collectAsStateWithLifecycle()
     val settings by app.settings.state.collectAsStateWithLifecycle()
@@ -231,6 +251,7 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     var deleteSub by remember { mutableStateOf<Subscription?>(null) }
     var renameTarget by remember { mutableStateOf<Profile?>(null) }
     var awgTarget by remember { mutableStateOf<Profile?>(null) }
+    var subscriptionDiff by remember { mutableStateOf<SubscriptionDiff?>(null) }
     val refreshingSubs = remember { mutableStateMapOf<String, Boolean>() }
 
     val selectedId = resolveProfileSelection(settings.selectedProfileId, store.profiles)
@@ -287,6 +308,26 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         }
     }
 
+    fun connectTo(profile: Profile) {
+        scope.launch {
+            val current = app.profiles.findProfile(profile.id)
+            if (current == null) {
+                toast(tr("Сервер больше не в списке"))
+                return@launch
+            }
+            app.settings.setSelectedProfile(current.id)
+            val needsConsent = !CoreManager.isActive && android.net.VpnService.prepare(context) != null
+            if (CoreManager.isActive) {
+                CoreManager.connect(app, current.id, restart = true)
+            } else {
+                onConnect(current.id)
+            }
+            if (!needsConsent) {
+                toast(tr("Подключаюсь: %s").format(current.name))
+            }
+        }
+    }
+
     var pinging by remember { mutableStateOf(false) }
     var pingJob by remember { mutableStateOf<Job?>(null) }
     suspend fun pingProfiles(profiles: List<Profile>) {
@@ -294,14 +335,40 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         if (ServerPing.unavailableReason(context, currentSettings.pingProtocol) != null) return
         val targets = profiles.filterNot { it.excludedFromTest }
         if (targets.isEmpty()) return
-        val byId = targets.associateBy { it.id }
-        runPingBurst(
-            ids = targets.map { it.id },
-            measure = { id ->
-                ServerPing.measure(context, byId.getValue(id).outbound, currentSettings, id = id, manual = true)
-            },
-            publish = { app.profiles.updateLatencies(it) },
-        )
+        val (autoTargets, leafTargets) = targets.partition { it.outbound is Outbound.Auto }
+        val measuredByOutbound = java.util.concurrent.ConcurrentHashMap<Outbound, Int>()
+        if (leafTargets.isNotEmpty()) {
+            val byId = leafTargets.associateBy { it.id }
+            runPingBurst(
+                ids = leafTargets.map { it.id },
+                measure = { id ->
+                    val outbound = byId.getValue(id).outbound
+                    ServerPing.measure(context, outbound, currentSettings, id = id, manual = true).also { ms ->
+                        if (ms != com.th3web.lean.data.net.Pinger.NOT_MEASURED) {
+                            measuredByOutbound[outbound] = ms
+                        }
+                    }
+                },
+                publish = { app.profiles.updateLatencies(it) },
+            )
+        }
+        if (autoTargets.isNotEmpty()) {
+            val byId = autoTargets.associateBy { it.id }
+            runPingBurst(
+                ids = autoTargets.map { it.id },
+                measure = { id ->
+                    ServerPing.measure(
+                        context,
+                        byId.getValue(id).outbound,
+                        currentSettings,
+                        id = id,
+                        manual = true,
+                        knownByOutbound = measuredByOutbound,
+                    )
+                },
+                publish = { app.profiles.updateLatencies(it) },
+            )
+        }
         app.profiles.persistLatencies()
     }
 
@@ -415,7 +482,7 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     }
     val best by remember {
         derivedStateOf {
-            store.profiles.filter { (it.latencyMs ?: -1) >= 0 && !it.excludedFromTest }.minByOrNull { it.latencyMs ?: Int.MAX_VALUE }
+            AutoPick.candidates(store.profiles).firstOrNull(AutoPick::hasMeasuredLatency)
         }
     }
 
@@ -445,6 +512,10 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         pingProfiles(targets)
     }
 
+    val listState = rememberLazyListState()
+    val scrolledDown by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex >= TOP_BUTTON_AFTER_ITEMS }
+    }
     val showBanner = LeanOptions.showBannerBlock
     val pingingIds by PingState.inFlight.collectAsStateWithLifecycle()
 
@@ -452,6 +523,11 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         modifier = Modifier.leanBackground(),
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            ScrollTopButton(visible = scrolledDown) {
+                scope.launch { listState.animateScrollToItem(0) }
+            }
+        },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -486,8 +562,9 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     ) { padding ->
         LazyColumn(
             overscrollEffect = null,
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 72.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             if (showBanner) {
@@ -600,7 +677,7 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                             scope.launch {
                                 refreshingSubs[sub.id] = true
                                 val result = try {
-                                    app.profiles.updateSubscription(sub.id)
+                                    app.profiles.updateSubscriptionWithDiff(sub.id)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -608,7 +685,9 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                                 } finally {
                                     refreshingSubs[sub.id] = false
                                 }
-                                if (result.isFailure) {
+                                result.onSuccess { diff ->
+                                    subscriptionDiff = diff
+                                }.onFailure {
                                     toast(tr("Не удалось обновить подписку"))
                                 }
                                 pingProfiles(
@@ -663,6 +742,8 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                             profile = p,
                             selected = p.id == selectedId,
                             onSelect = { selectServer(p.id) },
+                            onConnect = { connectTo(p) },
+                            live = isProfileLive(vpnState, p.id),
                             onPing = { pingOne(p) },
                             onRename = { renameTarget = p },
                             onCopyLink = { copyLink(p) },
@@ -764,6 +845,8 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
                         profile = p,
                         selected = p.id == selectedId,
                         onClick = { selectServer(p.id) },
+                        onConnect = { connectTo(p) },
+                        live = isProfileLive(vpnState, p.id),
                         onDelete = { scope.launch { app.profiles.deleteProfile(p.id) } },
                         onPing = { pingOne(p) },
                         onRename = { renameTarget = p },
@@ -987,6 +1070,24 @@ fun ServersScreen(onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
         )
     }
 
+    subscriptionDiff?.let { diff ->
+        SubscriptionDiffSheet(
+            diff = diff,
+            onDismiss = { subscriptionDiff = null },
+            onPingAdded = if (diff.added.isNotEmpty()) {
+                {
+                    val addedIds = diff.addedIds
+                    val targets = app.profiles.state.value.profiles.filter { it.id in addedIds }
+                    if (targets.isNotEmpty()) {
+                        toggleGroupPing("added-${diff.subscriptionId}", targets)
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
+
     awgTarget?.let { p ->
         val wg = p.outbound as? com.th3web.lean.data.model.Outbound.WireGuard
         if (wg == null) {
@@ -1136,6 +1237,58 @@ private fun AddServerDialog(
             }
         },
     )
+}
+
+private const val TOP_BUTTON_AFTER_ITEMS = 6
+
+internal fun isProfileLive(vpnState: VpnState, profileId: String): Boolean =
+    vpnState is VpnState.Connected && vpnState.profileId == profileId
+
+@Composable
+private fun ScrollTopButton(visible: Boolean, onClick: () -> Unit) {
+    val animate = motionAllowed()
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (animate) {
+            fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.85f)
+        } else {
+            fadeIn(snap())
+        },
+        exit = if (animate) {
+            fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f)
+        } else {
+            fadeOut(snap())
+        },
+    ) {
+        val shape = CircleShape
+        val outline = LeanMetrics.outlineWidth
+        val label = tr("Наверх")
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .leanGlass(shape, MaterialTheme.colorScheme.surfaceContainer)
+                .then(
+                    if (outline > 0.dp) {
+                        Modifier.border(outline, MaterialTheme.colorScheme.outlineVariant, shape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(shape)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            LeanIconImage(
+                LeanIcon.Chev,
+                tint = LeanColors.TextSecondary,
+                modifier = Modifier.size(20.dp).rotate(-90f),
+            )
+        }
+    }
 }
 
 @Composable

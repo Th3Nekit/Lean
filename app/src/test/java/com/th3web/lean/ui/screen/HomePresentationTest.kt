@@ -2,10 +2,16 @@ package com.th3web.lean.ui.screen
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.th3web.lean.core.CoreManager
+import com.th3web.lean.core.OutboundGroupState
+import com.th3web.lean.core.OutboundNode
 import com.th3web.lean.core.VpnState
 import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
+import com.th3web.lean.ui.formatAutoLabel
 import java.util.Locale
 
 class HomePresentationTest {
@@ -164,4 +170,46 @@ class HomePresentationTest {
             uuid = id,
         ),
     )
+
+    @Test
+    fun autoLabelSeparatesUnmeasuredEstimateConfirmedAndDeletedProfiles() {
+        val alpha = profile(id = "a", subscriptionId = "sub").copy(name = "Alpha", latencyMs = null)
+        val beta = profile(id = "b", subscriptionId = "sub").copy(name = "Beta", latencyMs = 45)
+        val unconfirmedGroup = listOf(
+            OutboundGroupState(
+                tag = "auto",
+                selected = "node-b",
+                items = listOf(OutboundNode("node-a", "VLESS", null), OutboundNode("node-b", "VLESS", 38)),
+                confirmed = false,
+            ),
+        )
+        val confirmedGroup = listOf(unconfirmedGroup.single().copy(confirmed = true))
+
+        assertNull(formatAutoLabel(VpnState.Disconnected, emptyList(), listOf(alpha)))
+        assertEquals("≈ Beta", formatAutoLabel(VpnState.Disconnected, emptyList(), listOf(alpha, beta)))
+        assertEquals(
+            "≈ Beta · 38 мс",
+            formatAutoLabel(VpnState.Connected(CoreManager.AUTO_PROFILE_ID), unconfirmedGroup, listOf(alpha, beta)),
+        )
+        assertEquals(
+            "Beta · 38 мс",
+            formatAutoLabel(VpnState.Connected(CoreManager.AUTO_PROFILE_ID), confirmedGroup, listOf(alpha, beta)),
+        )
+
+        val deletedLabel = formatAutoLabel(
+            VpnState.Connected(CoreManager.AUTO_PROFILE_ID),
+            confirmedGroup,
+            listOf(alpha),
+        )
+        assertNull(deletedLabel)
+    }
+
+    @Test
+    fun profileLiveMatchesOnlyTheConnectedProfileId() {
+        assertTrue(isProfileLive(VpnState.Connected("srv-1"), "srv-1"))
+        assertFalse(isProfileLive(VpnState.Connected("srv-2"), "srv-1"))
+        assertFalse(isProfileLive(VpnState.Connected(CoreManager.AUTO_PROFILE_ID), "srv-1"))
+        assertFalse(isProfileLive(VpnState.Connecting, "srv-1"))
+        assertFalse(isProfileLive(VpnState.Disconnected, "srv-1"))
+    }
 }

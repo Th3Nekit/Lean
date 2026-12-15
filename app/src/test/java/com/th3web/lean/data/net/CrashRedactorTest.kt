@@ -1,5 +1,6 @@
 package com.th3web.lean.data.net
 
+import com.th3web.lean.core.LocalProxyAuth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -127,5 +128,21 @@ class CrashRedactorTest {
         assertTrue(output.length <= CrashRedactor.MAX_MESSAGE_CHARS)
         assertFalse(output.contains("synthetic", ignoreCase = true))
         assertTrue(output.endsWith(CrashRedactor.TRUNCATED))
+    }
+
+    @Test
+    fun redactsSocksUriCredentialsAndSessionProxyPassword() {
+        val secret = LocalProxyAuth.password
+        val sample = "failed dialing socks://lean:custom-socks-pass@127.0.0.1:2080 token $secret"
+
+        listOf(
+            CrashRedactor.message(sample),
+            CrashRedactor.stackTrace(sample),
+            CrashRedactor.logLine(sample),
+        ).forEach { redacted ->
+            assertFalse(redacted.contains("custom-socks-pass"))
+            assertFalse(redacted.contains(secret))
+            assertTrue(redacted.contains("socks://${CrashRedactor.REDACTED}@127.0.0.1:2080"))
+        }
     }
 }

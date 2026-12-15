@@ -73,6 +73,16 @@ data class AppearanceProfile(
     val bgImageAlign: String = SettingsDefaults.BG_IMAGE_ALIGN,
     val glassPanels: Boolean = false,
     val glassTint: Int = SettingsDefaults.GLASS_TINT,
+    val nySnow: Boolean = false,
+    val nySnowDensity: Int = SettingsDefaults.NY_SNOW_DENSITY,
+    val nySnowSize: Int = SettingsDefaults.NY_SNOW_SIZE,
+    val nySnowSpeed: Int = SettingsDefaults.NY_SNOW_SPEED,
+    val nySnowWind: Int = SettingsDefaults.NY_SNOW_WIND,
+    val nyGarland: Boolean = false,
+    val nyGarlandStyle: String = SettingsDefaults.NY_GARLAND_STYLE,
+    val nyGarlandMode: String = SettingsDefaults.NY_GARLAND_MODE,
+    val nyGarlandBrightness: Int = SettingsDefaults.NY_GARLAND_BRIGHTNESS,
+    val nyFrost: Boolean = false,
     val sysbarInk: String = "auto",
     val splashTheme: Boolean = true,
 ) {
@@ -148,6 +158,16 @@ fun Settings.toAppearanceProfile(): AppearanceProfile = AppearanceProfile(
     bgImageAlign = bgImageAlign,
     glassPanels = glassPanels,
     glassTint = glassTint,
+    nySnow = nySnow,
+    nySnowDensity = nySnowDensity,
+    nySnowSize = nySnowSize,
+    nySnowSpeed = nySnowSpeed,
+    nySnowWind = nySnowWind,
+    nyGarland = nyGarland,
+    nyGarlandStyle = nyGarlandStyle,
+    nyGarlandMode = nyGarlandMode,
+    nyGarlandBrightness = nyGarlandBrightness,
+    nyFrost = nyFrost,
     sysbarInk = sysbarInk,
     splashTheme = splashTheme,
 )
@@ -210,6 +230,16 @@ fun AppearanceProfile.mergeInto(s: Settings): Settings = s.copy(
     bgImageSaturation = bgImageSaturation,
     bgImageZoom = bgImageZoom,
     bgImageAlign = bgImageAlign,
+    nySnow = nySnow,
+    nySnowDensity = nySnowDensity,
+    nySnowSize = nySnowSize,
+    nySnowSpeed = nySnowSpeed,
+    nySnowWind = nySnowWind,
+    nyGarland = nyGarland,
+    nyGarlandStyle = nyGarlandStyle,
+    nyGarlandMode = nyGarlandMode,
+    nyGarlandBrightness = nyGarlandBrightness,
+    nyFrost = nyFrost,
     sysbarInk = sysbarInk,
     splashTheme = splashTheme,
 )
@@ -260,12 +290,36 @@ fun AppearanceProfile.sanitized(): AppearanceProfile {
         haptics = AppearanceNorm.haptics(haptics),
         bgStyle = AppearanceNorm.bgStyle(bgStyle),
         bgImageDim = AppearanceNorm.bgImageDim(bgImageDim),
+        nySnowDensity = AppearanceNorm.nySnowDensity(nySnowDensity),
+        nySnowSize = AppearanceNorm.nySnowSize(nySnowSize),
+        nySnowSpeed = AppearanceNorm.nySnowSpeed(nySnowSpeed),
+        nySnowWind = AppearanceNorm.nySnowWind(nySnowWind),
+        nyGarlandStyle = AppearanceNorm.nyGarlandStyle(nyGarlandStyle),
+        nyGarlandMode = AppearanceNorm.nyGarlandMode(nyGarlandMode),
+        nyGarlandBrightness = AppearanceNorm.nyGarlandBrightness(nyGarlandBrightness),
         sysbarInk = AppearanceNorm.sysbarInk(sysbarInk),
     )
 }
 
 object AppearancePresets {
     val Steel = NamedAppearance("Сталь·Ночь", AppearanceProfile.Default)
+
+    val NewYear = NamedAppearance(
+        "Новогодняя",
+        AppearanceProfile(
+            themeMode = "dark",
+            accentColor = 0xFFA4D4EBL,
+            surfaceTint = 14,
+            connectedMode = "sage",
+            errorColor = "crimson",
+            cornerStyle = "soft",
+            bgStyle = "snow",
+            heroBreath = true,
+            nySnow = true,
+            nyGarland = true,
+            nyFrost = true,
+        ),
+    )
 
     val Midnight = NamedAppearance(
         "Полночь",
@@ -329,7 +383,7 @@ object AppearancePresets {
         ),
     )
 
-    val all: List<NamedAppearance> = listOf(Steel, Midnight, Paper, Terminal, Soft, Contrast, Warm)
+    val all: List<NamedAppearance> = listOf(Steel, NewYear, Midnight, Paper, Terminal, Soft, Contrast, Warm)
 }
 
 const val APPEARANCE_CODE_PREFIX = "LEAN1:"
@@ -406,6 +460,16 @@ object AppearanceRanges {
     const val BG_IMAGE_ZOOM_MAX = 250
     const val GLASS_TINT_MIN = 0
     const val GLASS_TINT_MAX = 95
+    const val NY_SNOW_DENSITY_MIN = 15
+    const val NY_SNOW_DENSITY_MAX = 100
+    const val NY_SNOW_SIZE_MIN = 60
+    const val NY_SNOW_SIZE_MAX = 160
+    const val NY_SNOW_SPEED_MIN = 40
+    const val NY_SNOW_SPEED_MAX = 180
+    const val NY_SNOW_WIND_MIN = 0
+    const val NY_SNOW_WIND_MAX = 100
+    const val NY_GARLAND_BRIGHTNESS_MIN = 30
+    const val NY_GARLAND_BRIGHTNESS_MAX = 100
     const val ACCENT_CHROMA_MIN = 0
     const val ACCENT_CHROMA_MAX = 100
     const val SURFACE_TINT_MIN = 0
@@ -658,6 +722,33 @@ internal object AppearanceNorm {
     fun glassTint(v: Int?): Int = (v ?: SettingsDefaults.GLASS_TINT)
         .coerceIn(AppearanceRanges.GLASS_TINT_MIN, AppearanceRanges.GLASS_TINT_MAX)
 
+    fun nySnowDensity(v: Int?): Int = (v ?: SettingsDefaults.NY_SNOW_DENSITY)
+        .coerceIn(AppearanceRanges.NY_SNOW_DENSITY_MIN, AppearanceRanges.NY_SNOW_DENSITY_MAX)
+
+    fun nySnowSize(v: Int?): Int = (v ?: SettingsDefaults.NY_SNOW_SIZE)
+        .coerceIn(AppearanceRanges.NY_SNOW_SIZE_MIN, AppearanceRanges.NY_SNOW_SIZE_MAX)
+
+    fun nySnowSpeed(v: Int?): Int = (v ?: SettingsDefaults.NY_SNOW_SPEED)
+        .coerceIn(AppearanceRanges.NY_SNOW_SPEED_MIN, AppearanceRanges.NY_SNOW_SPEED_MAX)
+
+    fun nySnowWind(v: Int?): Int = (v ?: SettingsDefaults.NY_SNOW_WIND)
+        .coerceIn(AppearanceRanges.NY_SNOW_WIND_MIN, AppearanceRanges.NY_SNOW_WIND_MAX)
+
+    fun nyGarlandStyle(v: String?): String = when (v) {
+        "frost" -> "frost"
+        "classic" -> "classic"
+        else -> "warm"
+    }
+
+    fun nyGarlandMode(v: String?): String = when (v) {
+        "wave" -> "wave"
+        "steady" -> "steady"
+        else -> "twinkle"
+    }
+
+    fun nyGarlandBrightness(v: Int?): Int = (v ?: SettingsDefaults.NY_GARLAND_BRIGHTNESS)
+        .coerceIn(AppearanceRanges.NY_GARLAND_BRIGHTNESS_MIN, AppearanceRanges.NY_GARLAND_BRIGHTNESS_MAX)
+
     fun bgImageAlign(v: String?): String = when (v) {
         "top" -> "top"
         "bottom" -> "bottom"
@@ -668,6 +759,7 @@ internal object AppearanceNorm {
         "vignette" -> "vignette"
         "gradient" -> "gradient"
         "grain" -> "grain"
+        "snow" -> "snow"
         "image" -> "image"
         else -> "flat"
     }

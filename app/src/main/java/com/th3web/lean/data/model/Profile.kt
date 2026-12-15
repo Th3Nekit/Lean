@@ -17,7 +17,10 @@ data class Profile(
     val favorite: Boolean = false,
     val excludedFromTest: Boolean = false,
 ) {
-    val displayHost: String get() = "${outbound.server}:${outbound.serverPort}"
+    val displayHost: String get() = when (val o = outbound) {
+        is Outbound.Auto -> "auto · ${o.nodes.size}"
+        else -> "${o.server}:${o.serverPort}"
+    }
 }
 
 @Immutable

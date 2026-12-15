@@ -77,6 +77,14 @@ class ClientSpoofTest {
     }
 
     @Test
+    fun incyTokenSetsIncyClientAndDeviceIdHeaders() {
+        val r = ClientSpoof.resolve("INCY/3.4.8/android", defaultUa, ctx)
+        assertEquals("INCY/3.4.8/android", r.userAgent)
+        assertEquals("INCY", r.extraHeaders["x-client"])
+        assertEquals(HwId.get(ctx), r.extraHeaders["X-Device-ID"])
+    }
+
+    @Test
     fun happHwidAndUaIdAreStableAcrossCalls() {
         assertEquals(HwId.happHwid(ctx), HwId.happHwid(ctx))
         assertEquals(HwId.happUaId(ctx, 20), HwId.happUaId(ctx, 20))

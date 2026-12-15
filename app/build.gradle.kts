@@ -24,9 +24,9 @@ android {
         buildConfigField("String", "DEFAULT_PROXY_IP_ADDRESSES", "\"$proxyIps\"")
         minSdk = 24
         targetSdk = 35
-        versionCode = 46
+        versionCode = 56
         (project.findProperty("privateVersionCode") as String?)?.toInt()?.let { versionCode = it }
-        versionName = "1.3.1"
+        versionName = "1.4.0"
         (project.findProperty("privateVersionName") as String?)?.let { versionName = it }
 
         if (singleAbi != null) {
@@ -156,7 +156,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             val privateCode = (project.findProperty("privateVersionCode") as String?)?.toInt()
             if (privateCode != null) output.versionCode.set(privateCode * 10 + digit)
-            else output.versionCode.set(46 * 10 + digit)
+            else output.versionCode.set(56 * 10 + digit)
         }
     }
 }

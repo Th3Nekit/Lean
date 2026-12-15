@@ -58,7 +58,7 @@ class SettingsIndexTest {
             Routes.HUB_APPEARANCE, Routes.HUB_CONNECTION, Routes.HUB_PROVIDER, Routes.HUB_ABOUT,
             Routes.APPEARANCE_COLOR, Routes.APPEARANCE_FONTS, Routes.APPEARANCE_SHAPE,
             Routes.APPEARANCE_HOME, Routes.APPEARANCE_SERVERS, Routes.APPEARANCE_MOTION,
-            Routes.APPEARANCE_SYSTEM, Routes.APPEARANCE_LAB, Routes.APPEARANCE_ROLES,
+            Routes.APPEARANCE_NEW_YEAR, Routes.APPEARANCE_SYSTEM, Routes.APPEARANCE_LAB, Routes.APPEARANCE_ROLES,
             Routes.LANGUAGE, Routes.PER_APP, Routes.DNS, Routes.IP_TYPE, Routes.PING,
             Routes.BACKUP, Routes.RULE_SETS, Routes.TUN_STACK, Routes.LOGS, Routes.ABOUT,
             Routes.VPN_HIDE,

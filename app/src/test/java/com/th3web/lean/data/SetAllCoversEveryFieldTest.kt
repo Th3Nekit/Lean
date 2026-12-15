@@ -82,6 +82,9 @@ class SetAllCoversEveryFieldTest {
         serviceMode = "proxy",
         proxyPort = 7_890,
         proxyAllowLan = true,
+        proxyAuth = false,
+        proxyUser = "setall",
+        proxyPassword = "setall-secret",
         tunStack = "system",
         tunMtu = 1_500,
         sniffEnabled = false,
@@ -144,6 +147,16 @@ class SetAllCoversEveryFieldTest {
         bgImageAlign = "top",
         glassPanels = true,
         glassTint = 40,
+        nySnow = true,
+        nySnowDensity = 80,
+        nySnowSize = 130,
+        nySnowSpeed = 140,
+        nySnowWind = 75,
+        nyGarland = true,
+        nyGarlandStyle = "classic",
+        nyGarlandMode = "wave",
+        nyGarlandBrightness = 95,
+        nyFrost = true,
         serverRow = "detailed",
         selectionCue = "stripe",
         selectionWash = 25,
@@ -251,6 +264,17 @@ class SetAllCoversEveryFieldTest {
 
             repository.setLogLevel("info")
             assertEquals("info", repository.flow.first().logLevel)
+        }
+    }
+
+    @Test
+    fun setAllGeneratesProxyPasswordWhenAuthEnabledAndPasswordBlank() = runBlocking {
+        withRepository("proxy_password_blank") { repository ->
+            repository.setAll(Settings(proxyAuth = true, proxyPassword = ""))
+
+            val readBack = repository.flow.first()
+            assertTrue(readBack.proxyAuth)
+            assertEquals(24, readBack.proxyPassword.length)
         }
     }
 

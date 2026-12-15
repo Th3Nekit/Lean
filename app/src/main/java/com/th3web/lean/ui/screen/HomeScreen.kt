@@ -91,6 +91,8 @@ import com.th3web.lean.core.LeanForeground
 import com.th3web.lean.core.TrafficStats
 import com.th3web.lean.core.VpnState
 import com.th3web.lean.data.PerAppMode
+import com.th3web.lean.data.SubscriptionDiff
+import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 import com.th3web.lean.data.parse.ShareLinks
 import com.th3web.lean.ui.ConnCheckState
@@ -122,6 +124,7 @@ import com.th3web.lean.ui.components.LeanBadge
 import com.th3web.lean.ui.components.LeanDivider
 import com.th3web.lean.ui.components.PingGlyph
 import com.th3web.lean.ui.components.SubscriptionCard
+import com.th3web.lean.ui.components.SubscriptionDiffSheet
 import com.th3web.lean.ui.components.SubscriptionHwidHint
 import com.th3web.lean.ui.components.SubscriptionServerRow
 import com.th3web.lean.ui.icons.LeanIcon
@@ -156,6 +159,7 @@ fun HomeScreen(
     val selectedId by vm.selectedId.collectAsStateWithLifecycle()
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val autoPick by vm.autoPick.collectAsStateWithLifecycle()
+    val selectedAutoPick by vm.selectedAutoPick.collectAsStateWithLifecycle()
     val connCheck by vm.connCheck.collectAsStateWithLifecycle()
     val quickGroups by vm.quickGroups.collectAsStateWithLifecycle()
     val pinging by vm.pinging.collectAsStateWithLifecycle()
@@ -175,6 +179,7 @@ fun HomeScreen(
         expandedGroupIds = if (id in expandedGroupIds) expandedGroupIds - id else expandedGroupIds + id
     }
     val refreshingSubs = remember { mutableStateMapOf<String, Boolean>() }
+    var subscriptionDiff by remember { mutableStateOf<SubscriptionDiff?>(null) }
 
     val clipboard = rememberLeanClipboard()
     val context = LocalContext.current
@@ -307,19 +312,30 @@ fun HomeScreen(
                     color = statusColor(state),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                if (isAuto && autoPick != null) {
+                if (isAuto && (autoPick != null || state is VpnState.Connected)) {
                     Spacer(Modifier.height(8.dp))
                     CurrentServerLabel(isAuto = true, autoStatus = autoPick, selectedName = null, proto = null)
+                } else if (!isAuto && selected?.outbound is Outbound.Auto && state !is VpnState.Connected && selectedAutoPick != null) {
+                    Spacer(Modifier.height(8.dp))
+                    CurrentServerLabel(
+                        isAuto = false,
+                        autoStatus = null,
+                        selectedName = selected?.name,
+                        proto = null,
+                    )
+                    AutoActiveServerLine(selectedAutoPick)
                 }
                 if (state is VpnState.Connected) {
                     if (!isAuto) {
                         Spacer(Modifier.height(8.dp))
+                        val isSubAuto = selected?.outbound is Outbound.Auto
                         CurrentServerLabel(
                             isAuto = false,
                             autoStatus = null,
                             selectedName = selected?.name,
-                            proto = selected?.outbound?.protocol,
+                            proto = if (isSubAuto) null else selected?.outbound?.protocol,
                         )
+                        if (isSubAuto) AutoActiveServerLine(selectedAutoPick)
                     }
                     UptimeLine()
                     if (LeanOptions.trafficRow != "hidden") {
@@ -396,7 +412,7 @@ fun HomeScreen(
                                         scope.launch {
                                             refreshingSubs[sub.id] = true
                                             val result = try {
-                                                app.profiles.updateSubscription(sub.id)
+                                                app.profiles.updateSubscriptionWithDiff(sub.id)
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {
@@ -404,7 +420,9 @@ fun HomeScreen(
                                             } finally {
                                                 refreshingSubs[sub.id] = false
                                             }
-                                            if (result.isFailure) {
+                                            result.onSuccess { diff ->
+                                                subscriptionDiff = diff
+                                            }.onFailure {
                                                 Toast.makeText(
                                                     context,
                                                     tr("Не удалось обновить подписку"),
@@ -498,7 +516,11 @@ fun HomeScreen(
                         is VpnState.Connected, is VpnState.Connecting -> onDisconnect()
                         is VpnState.Stopping -> {}
                         else -> {
-                            val id = if (isAuto) CoreManager.AUTO_PROFILE_ID else selected?.id
+                            val id = NetworkRule.onConnect(
+                                app.settings.state.value,
+                                PhysicalNetwork.kindOf(context, PhysicalNetwork.find(context)),
+                                fallback = if (isAuto) CoreManager.AUTO_PROFILE_ID else selected?.id,
+                            )
                             id?.let { onConnect(it) }
                         }
                     }
@@ -507,6 +529,22 @@ fun HomeScreen(
             )
         }
       }
+    }
+
+    subscriptionDiff?.let { diff ->
+        SubscriptionDiffSheet(
+            diff = diff,
+            onDismiss = { subscriptionDiff = null },
+            onPingAdded = if (diff.added.isNotEmpty()) {
+                {
+                    val addedIds = diff.addedIds
+                    val targets = app.profiles.state.value.profiles.filter { it.id in addedIds }
+                    if (targets.isNotEmpty()) vm.pingGroup(targets)
+                }
+            } else {
+                null
+            },
+        )
     }
 }
 
@@ -938,6 +976,21 @@ private fun CurrentServerLabel(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         color = LeanColors.TextPrimary,
         style = LeanType.cardName,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun AutoActiveServerLine(activeNode: String?) {
+    if (LeanOptions.currentServerLabel == "hidden" || activeNode.isNullOrBlank()) return
+    Spacer(Modifier.height(4.dp))
+    Text(
+        activeNode,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        color = LeanColors.TextSecondary,
+        style = LeanType.meta,
         textAlign = TextAlign.Center,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

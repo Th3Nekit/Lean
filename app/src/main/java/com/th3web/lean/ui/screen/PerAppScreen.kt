@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,11 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.th3web.lean.LeanApp
+import com.th3web.lean.core.VpnVisibility
 import com.th3web.lean.data.PerAppMode
 import com.th3web.lean.data.Settings
 import com.th3web.lean.ui.components.SegmentedControl
@@ -192,6 +197,73 @@ fun PerAppScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
+                if (mode == PerAppMode.EXCLUDE && apps.isNotEmpty()) {
+                    val installedSet = remember(apps) { apps.mapTo(HashSet()) { it.pkg } }
+                    val bankCandidates = remember(installedSet) { VpnVisibility.installedCandidates(installedSet) }
+                    val ruCandidates = remember(installedSet) { VpnVisibility.installedRuServices(installedSet) }
+                    if (bankCandidates.isNotEmpty() || ruCandidates.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (bankCandidates.isNotEmpty()) {
+                                val allBanksAdded = selected.containsAll(bankCandidates)
+                                FilterChip(
+                                    selected = allBanksAdded,
+                                    onClick = {
+                                        val next = if (allBanksAdded) selected - bankCandidates else selected + bankCandidates
+                                        val delta = next.size - selected.size
+                                        scope.launch { repo.setPerAppPackages(next) }
+                                        if (delta > 0) {
+                                            Toast.makeText(
+                                                context,
+                                                tr("Выведено приложений: %d").format(delta),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                    label = {
+                                        Text("${tr("Банки и госуслуги")} (${bankCandidates.size})")
+                                    },
+                                    leadingIcon = if (allBanksAdded) {
+                                        { LeanIconImage(LeanIcon.Check, tint = LeanColors.Accent, modifier = Modifier.size(16.dp)) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                            if (ruCandidates.isNotEmpty()) {
+                                val allRuAdded = selected.containsAll(ruCandidates)
+                                FilterChip(
+                                    selected = allRuAdded,
+                                    onClick = {
+                                        val next = if (allRuAdded) selected - ruCandidates else selected + ruCandidates
+                                        val delta = next.size - selected.size
+                                        scope.launch { repo.setPerAppPackages(next) }
+                                        if (delta > 0) {
+                                            Toast.makeText(
+                                                context,
+                                                tr("Выведено приложений: %d").format(delta),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                    label = {
+                                        Text("${tr("Сервисы РФ")} (${ruCandidates.size})")
+                                    },
+                                    leadingIcon = if (allRuAdded) {
+                                        { LeanIconImage(LeanIcon.Check, tint = LeanColors.Accent, modifier = Modifier.size(16.dp)) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },

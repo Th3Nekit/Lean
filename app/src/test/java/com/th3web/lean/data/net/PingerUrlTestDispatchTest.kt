@@ -110,4 +110,25 @@ class PingerUrlTestDispatchTest {
         assertEquals(false, called)
         assertEquals(-1, ms)
     }
+
+    @Test
+    fun wireGuardUnderUrlTestUsesDirectProbeWithoutSubstitutionWarning() = runBlocking {
+        PingState.beginSweep()
+        val wg = Outbound.WireGuard(
+            server = "203.0.113.1", serverPort = 51820,
+            privateKey = "priv", peerPublicKey = "pub", localAddresses = listOf("10.0.0.2/32"),
+        )
+        val ms = Pinger.measure(
+            host = wg.server, port = wg.serverPort, protocol = Pinger.URL_TEST_PROTOCOL,
+            pingUrl = "https://example.com/generate_204",
+            timeoutMs = 200,
+            udpService = Pinger.isUdpService(wg),
+            outbound = wg,
+            resolve = { throw ProbeRouteLost() },
+            urlTestProbe = { _, _, _ -> 42 },
+        )
+        assertEquals(Pinger.NOT_MEASURED, ms)
+        assertEquals(0, PingState.substituted.value)
+        PingState.clear()
+    }
 }

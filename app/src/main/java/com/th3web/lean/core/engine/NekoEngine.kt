@@ -1,6 +1,7 @@
 package com.th3web.lean.core.engine
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,11 +22,20 @@ import com.th3web.lean.core.tun.TunRuntimePolicy
 const val AMNEZIA_WG_UNSUPPORTED_MESSAGE =
     "AmneziaWG должен запускаться отдельным движком Amnezia Go"
 
+internal fun statsTags(profiles: List<Profile>): String =
+    if (profiles.size > 1) {
+        (listOf("proxy") + profiles.map { "node-${it.id}" }).joinToString("\n")
+    } else {
+        "proxy"
+    }
+
 data class EngineConfig(
     val profileId: String,
     val profiles: List<Profile>,
     val json: String,
     val tunnelPolicy: TunRuntimePolicy? = null,
+    val isAutoGroup: Boolean = false,
+    val displayName: String = "",
 )
 
 interface NekoCore {
@@ -95,6 +105,7 @@ class NekoEngine(
         desired: DesiredConnection.Running,
         withoutRemoteRuleSets: Boolean = false,
     ): ConnectionSession {
+        nativeSessionEpoch.incrementAndGet()
         var box: NekoBox? = null
         var observer: NekoSessionObserver? = null
         var tunnelStarted = false
@@ -107,34 +118,46 @@ class NekoEngine(
             tunnel.begin(command.generation, config)
             tunnelStarted = true
             ensureCurrent(command.generation)
-            awaitNativeQuiet()
+            awaitNativeQuiet { generationIsCurrent(command.generation) }
             ensureCurrent(command.generation)
             box = core.newInstance(config.json)
             ensureCurrent(command.generation)
             box.setAsMain()
             ensureCurrent(command.generation)
-            box.setV2rayStats("proxy")
+            box.setV2rayStats(statsTags(config.profiles))
             ensureCurrent(command.generation)
-            startBounded(box)
+            startBounded(box, command.generation)
             ensureCurrent(command.generation)
             observer = onStarted(command.generation, box, config)
             ensureCurrent(command.generation)
             return Session(desired.profileId, command.generation, box, observer, tunnel)
         } catch (error: Throwable) {
             runCatching { observer?.close() }
-            box?.let { closeBounded(it) }
+            val timeoutMs = if (generationIsCurrent(command.generation)) CLOSE_TIMEOUT_MS else CANCELLED_CLOSE_TIMEOUT_MS
+            box?.let { closeBounded(it, timeoutMs) }
             if (tunnelStarted) runCatching { tunnel.close(command.generation) }
             throw error
         }
     }
 
-    private suspend fun startBounded(box: NekoBox) {
-        val outcome = awaitNative(START_TIMEOUT_MS, "start") { box.start() }
-            ?: error(
-                "Ядро не запустилось за ${START_TIMEOUT_MS / 1000} с " +
-                    "(проверьте доступность сервера и DNS)",
-            )
-        outcome.getOrThrow()
+    private suspend fun startBounded(box: NekoBox, generation: Long) {
+        val done = launchNative("start") { box.start() }
+        val deadline = System.nanoTime() + START_TIMEOUT_MS * 1_000_000L
+        while (true) {
+            val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0L) {
+                error(
+                    "Ядро не запустилось за ${START_TIMEOUT_MS / 1000} с " +
+                        "(проверьте доступность сервера и DNS)",
+                )
+            }
+            val outcome = withTimeoutOrNull(minOf(START_POLL_MS, remainingMs)) { done.await() }
+            if (outcome != null) {
+                outcome.getOrThrow()
+                return
+            }
+            ensureCurrent(generation)
+        }
     }
 
     private fun ensureCurrent(generation: Long) {
@@ -238,25 +261,40 @@ internal fun stripRemoteRuleSets(json: String): String {
 }
 
 private const val START_TIMEOUT_MS = 30_000L
-private const val CLOSE_TIMEOUT_MS = 5_000L
+private const val START_POLL_MS = 50L
+private const val CLOSE_TIMEOUT_MS = 3_000L
+private const val CANCELLED_CLOSE_TIMEOUT_MS = 1_000L
 private const val OBSERVER_CLOSE_TIMEOUT_MS = 1_000L
+private const val RELEASE_MEMORY_DELAY_MS = 1_500L
 
-private suspend fun closeBounded(box: NekoBox) {
-    runCatching { awaitNative(CLOSE_TIMEOUT_MS, "close") { box.close() } }
+private val nativeSessionEpoch = AtomicLong(0L)
+
+private suspend fun closeBounded(box: NekoBox, timeoutMs: Long = CLOSE_TIMEOUT_MS) {
+    runCatching { awaitNative(timeoutMs, "close") { box.close() } }
 }
 
 private fun releaseNativeMemory() {
-    Thread({ runCatching { libcore.Libcore.forceGc() } }, "lean-core-gc").apply {
+    val epoch = nativeSessionEpoch.get()
+    Thread(
+        {
+            runCatching {
+                Thread.sleep(RELEASE_MEMORY_DELAY_MS)
+                if (nativeSessionEpoch.get() == epoch && nativeCallsInFlight.get() == 0) {
+                    libcore.Libcore.forceGc()
+                }
+            }
+        },
+        "lean-core-gc",
+    ).apply {
         isDaemon = true
         start()
     }
 }
 
-private suspend fun <T> awaitNative(
-    timeoutMs: Long,
+private fun <T> launchNative(
     name: String,
     block: () -> T,
-): Result<T>? {
+): CompletableDeferred<Result<T>> {
     val done = CompletableDeferred<Result<T>>()
     nativeCallsInFlight.incrementAndGet()
     Thread(
@@ -272,16 +310,25 @@ private suspend fun <T> awaitNative(
         isDaemon = true
         start()
     }
+    return done
+}
+
+private suspend fun <T> awaitNative(
+    timeoutMs: Long,
+    name: String,
+    block: () -> T,
+): Result<T>? {
+    val done = launchNative(name, block)
     return withTimeoutOrNull(timeoutMs) { done.await() }
 }
 
 private val nativeCallsInFlight = java.util.concurrent.atomic.AtomicInteger(0)
 
-private suspend fun awaitNativeQuiet() {
+private suspend fun awaitNativeQuiet(stillCurrent: () -> Boolean) {
     withTimeoutOrNull(NATIVE_QUIET_TIMEOUT_MS) {
-        while (nativeCallsInFlight.get() > 0) delay(NATIVE_QUIET_POLL_MS)
+        while (nativeCallsInFlight.get() > 0 && stillCurrent()) delay(NATIVE_QUIET_POLL_MS)
     }
 }
 
 private const val NATIVE_QUIET_TIMEOUT_MS = 6_000L
-private const val NATIVE_QUIET_POLL_MS = 50L
+private const val NATIVE_QUIET_POLL_MS = 20L

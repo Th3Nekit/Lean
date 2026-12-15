@@ -1,7 +1,7 @@
 package com.th3web.lean.data
 
 object SettingsDefaults {
-    const val SCHEMA_VERSION = 8
+    const val SCHEMA_VERSION = 9
 
     const val SERVICE_MODE = "vpn"
     const val SERVICE_MODE_VPN = "vpn"
@@ -11,6 +11,9 @@ object SettingsDefaults {
     const val PROXY_PORT = 2080
 
     const val PROXY_ALLOW_LAN = false
+
+    const val PROXY_AUTH = true
+    const val PROXY_USER = "lean"
 
     const val LOG_LEVEL = "warn"
     const val IPV6 = false
@@ -80,4 +83,12 @@ object SettingsDefaults {
     const val BG_IMAGE_ALIGN = "center"
 
     const val GLASS_TINT = 62
+
+    const val NY_SNOW_DENSITY = 55
+    const val NY_SNOW_SIZE = 100
+    const val NY_SNOW_SPEED = 100
+    const val NY_SNOW_WIND = 35
+    const val NY_GARLAND_STYLE = "warm"
+    const val NY_GARLAND_MODE = "twinkle"
+    const val NY_GARLAND_BRIGHTNESS = 80
 }

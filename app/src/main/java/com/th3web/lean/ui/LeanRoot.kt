@@ -3,10 +3,14 @@ package com.th3web.lean.ui
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.th3web.lean.ui.theme.FestiveOverlay
 import com.th3web.lean.ui.theme.GlassBackdrop
 import com.th3web.lean.ui.screen.AboutHub
 import com.th3web.lean.ui.screen.AboutScreen
@@ -37,6 +41,7 @@ import com.th3web.lean.ui.screen.appearance.AppearanceFontsScreen
 import com.th3web.lean.ui.screen.appearance.AppearanceHomeStyleScreen
 import com.th3web.lean.ui.screen.appearance.AppearanceLabScreen
 import com.th3web.lean.ui.screen.appearance.AppearanceMotionScreen
+import com.th3web.lean.ui.screen.appearance.AppearanceNewYearScreen
 import com.th3web.lean.ui.screen.appearance.AppearanceRolesScreen
 import com.th3web.lean.ui.screen.appearance.AppearanceServersStyleScreen
 import com.th3web.lean.ui.screen.appearance.AppearanceShapeScreen
@@ -49,14 +54,15 @@ fun LeanRoot(
 ) {
     val navController = rememberNavController()
 
-    NavHost(
-        navController = navController,
-        startDestination = Routes.HOME,
-        enterTransition = { slideInHorizontally(animationSpec = tween(280)) { it } },
-        exitTransition = { slideOutHorizontally(animationSpec = tween(280)) { -it / 10 } },
-        popEnterTransition = { slideInHorizontally(animationSpec = tween(280)) { -it / 10 } },
-        popExitTransition = { slideOutHorizontally(animationSpec = tween(280)) { it } },
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            enterTransition = { slideInHorizontally(animationSpec = tween(280)) { it } },
+            exitTransition = { slideOutHorizontally(animationSpec = tween(280)) { -it / 10 } },
+            popEnterTransition = { slideInHorizontally(animationSpec = tween(280)) { -it / 10 } },
+            popExitTransition = { slideOutHorizontally(animationSpec = tween(280)) { it } },
+        ) {
         composable(Routes.HOME) {
             GlassBackdrop {
                 HomeScreen(
@@ -91,6 +97,7 @@ fun LeanRoot(
                 ServersScreen(
                     onBack = { navController.popBackStack() },
                     onNavigate = { route -> navController.navigate(route) },
+                    onConnect = onConnect,
                 )
             }
         }
@@ -120,6 +127,7 @@ fun LeanRoot(
         composable(Routes.APPEARANCE_HOME) { AppearanceHomeStyleScreen(onBack = { navController.popBackStack() }) }
         composable(Routes.APPEARANCE_SERVERS) { AppearanceServersStyleScreen(onBack = { navController.popBackStack() }) }
         composable(Routes.APPEARANCE_MOTION) { AppearanceMotionScreen(onBack = { navController.popBackStack() }) }
+        composable(Routes.APPEARANCE_NEW_YEAR) { AppearanceNewYearScreen(onBack = { navController.popBackStack() }) }
         composable(Routes.APPEARANCE_SYSTEM) {
             AppearanceSystemScreen(onBack = { navController.popBackStack() }, onNavigate = { navController.navigate(it) })
         }
@@ -156,5 +164,7 @@ fun LeanRoot(
         composable(Routes.LICENSES) { LicensesScreen(onBack = { navController.popBackStack() }) }
         composable(Routes.LANGUAGE) { LanguageScreen(onBack = { navController.popBackStack() }) }
         composable(Routes.BACKUP) { BackupScreen(onBack = { navController.popBackStack() }) }
+        }
+        FestiveOverlay()
     }
 }

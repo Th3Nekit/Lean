@@ -172,7 +172,27 @@ sealed class Outbound {
     ) : Outbound() {
         override val protocol get() = "olcRTC"
     }
+
+    @Serializable
+    @SerialName("auto")
+    data class Auto(
+        val nodes: List<AutoNode>,
+        val strategy: String = "leastPing",
+        val probeUrl: String = "",
+        val probeInterval: String = "",
+    ) : Outbound() {
+        override val server: String get() = nodes.firstOrNull()?.outbound?.server.orEmpty()
+        override val serverPort: Int get() = nodes.firstOrNull()?.outbound?.serverPort ?: 0
+        override val protocol get() = "Auto"
+    }
 }
+
+@Immutable
+@Serializable
+data class AutoNode(
+    val name: String,
+    val outbound: Outbound,
+)
 
 @Serializable
 data class AmneziaParams(

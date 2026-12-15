@@ -27,6 +27,44 @@ object ConnectionChecker {
         data object NoInternet : CheckResult
     }
 
+    private val FALLBACK_CHECK_URLS = listOf(
+        "https://connectivitycheck.grapheneos.network/generate_204",
+        "https://www.gstatic.com/generate_204",
+        "https://cp.cloudflare.com/generate_204",
+    )
+
+    fun probeUrls(primaryUrl: String): List<String> {
+        val primary = primaryUrl.trim()
+        return buildList {
+            if (primary.isNotEmpty()) add(primary)
+            for (fallback in FALLBACK_CHECK_URLS) {
+                if (fallback !in this) add(fallback)
+            }
+        }
+    }
+
+    suspend fun checkAny(
+        primaryUrl: String,
+        timeoutMs: Int = 5_000,
+        openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        urls: List<String> = probeUrls(primaryUrl),
+    ): CheckResult {
+        if (urls.isEmpty() || timeoutMs <= 0) return CheckResult.NoInternet
+        val deadline = System.nanoTime() + timeoutMs.toLong() * 2L * 1_000_000L
+        var sawTimeout = false
+        for (url in urls) {
+            val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
+            if (remainingMs <= 0) break
+            val attemptTimeoutMs = minOf(timeoutMs, remainingMs)
+            when (val result = check(url, attemptTimeoutMs, openConnection)) {
+                is CheckResult.Ok -> return result
+                CheckResult.Timeout -> sawTimeout = true
+                CheckResult.NoInternet -> Unit
+            }
+        }
+        return if (sawTimeout) CheckResult.Timeout else CheckResult.NoInternet
+    }
+
     suspend fun check(
         url: String,
         timeoutMs: Int = 5_000,

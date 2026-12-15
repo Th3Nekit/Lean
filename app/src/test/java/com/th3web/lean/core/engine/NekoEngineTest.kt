@@ -1,6 +1,11 @@
 package com.th3web.lean.core.engine
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -222,6 +227,56 @@ class NekoEngineTest {
 
     private fun command(generation: Long, id: String = "p1") =
         ConnectionCommand(generation, DesiredConnection.Running(id))
+
+    @Test
+    fun everyNodeGetsItsOwnTrafficCounterWhenTheListIsAGroup() {
+        val one = standardProfile()
+        val two = standardProfile().copy(id = "p2", name = "WG 2")
+
+        assertEquals("proxy", statsTags(listOf(one)))
+        assertEquals("proxy\nnode-p1\nnode-p2", statsTags(listOf(one, two)))
+    }
+
+    @Test
+    fun blockedStartAbortsPromptlyWhenGenerationBecomesStale() = runBlocking {
+        val startEntered = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val closeCalls = AtomicInteger()
+        val current = AtomicBoolean(true)
+        val box = object : NekoBox {
+            override fun setAsMain() = Unit
+            override fun setV2rayStats(tags: String) = Unit
+            override fun start() {
+                startEntered.countDown()
+                closed.await(5, TimeUnit.SECONDS)
+            }
+            override fun close() {
+                closeCalls.incrementAndGet()
+                closed.countDown()
+            }
+            override fun queryStats(tag: String, direction: String): Long = 0
+            override fun selectOutbound(tag: String): Boolean = true
+        }
+        val events = mutableListOf<String>()
+        val engine = NekoEngine(
+            configProvider = { EngineConfig("p1", listOf(standardProfile()), "{}") },
+            core = FakeCore(box, events),
+            generationIsCurrent = { current.get() },
+            tunnel = FakeTunnel(events),
+        )
+
+        val starting = async(Dispatchers.Default) { runCatching { engine.start(command(21)) } }
+        assertTrue(startEntered.await(2, TimeUnit.SECONDS))
+        val cancelledAt = System.nanoTime()
+        current.set(false)
+        val outcome = starting.await()
+        val elapsedMs = (System.nanoTime() - cancelledAt) / 1_000_000L
+
+        assertTrue(outcome.isFailure)
+        assertTrue("abort took ${elapsedMs}ms", elapsedMs < 1_000L)
+        assertEquals(1, closeCalls.get())
+        assertTrue("tun.close:21" in events)
+    }
 
     private fun standardProfile() = Profile(
         id = "p1",

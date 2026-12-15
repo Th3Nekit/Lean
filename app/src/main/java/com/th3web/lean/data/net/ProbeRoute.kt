@@ -33,13 +33,12 @@ class ProbeRoute(
             )
         }
 
-        fun bindPastVpn(context: Context, fd: Int) {
-            runCatching {
-                if (!vpnIsDefault(context)) return
-                val network = bypassNetwork(context) ?: return
-                ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
-            }
-        }
+        fun bindPastVpn(context: Context, fd: Int): Boolean = runCatching {
+            if (!vpnIsDefault(context)) return false
+            val network = bypassNetwork(context) ?: return false
+            ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
+            true
+        }.getOrDefault(false)
 
         private fun vpnIsDefault(context: Context): Boolean = runCatching {
             val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false

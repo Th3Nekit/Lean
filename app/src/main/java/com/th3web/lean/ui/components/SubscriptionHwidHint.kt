@@ -64,7 +64,7 @@ internal suspend fun enableHwidAndRetry(retry: ProfileRepository.HwidRetry?): Li
 @Composable
 fun SubscriptionHwidHint(showGeneralHint: Boolean = false) {
     val app = LeanApp.instance
-    val settings by app.settings.flow.collectAsStateWithLifecycle(initialValue = app.settings.state.value)
+    val settings by app.settings.state.collectAsStateWithLifecycle()
     val store by app.profiles.state.collectAsStateWithLifecycle()
     val failures by app.profiles.hwidFailures.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()

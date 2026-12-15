@@ -3,6 +3,8 @@ package com.th3web.lean.data.net
 import android.os.Build
 import android.util.Log
 import com.th3web.lean.BuildConfig
+import com.th3web.lean.LeanApp
+import com.th3web.lean.core.CoreManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -37,7 +39,9 @@ object Http {
         setRequestProperty("User-Agent", ua)
         setRequestProperty("Accept", "*/*")
         setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag())
-        setRequestProperty("x-client", "LEAN")
+        if (extraHeaders.keys.none { it.equals("x-client", ignoreCase = true) }) {
+            setRequestProperty("x-client", "LEAN")
+        }
         setRequestProperty("x-device-locale", Locale.getDefault().toString())
         if (appVersion.isNotBlank()) setRequestProperty("x-app-version", appVersion)
         if (hwidSent) {
@@ -50,9 +54,49 @@ object Http {
     }
 
     suspend fun getFull(url: String, userAgentOverride: String? = null): Result<Response> =
-        withContext(Dispatchers.IO) { runCatching { fetch(url, userAgentOverride) } }
+        withContext(Dispatchers.IO) {
+            fetchWithAlternatePath(
+                url = url,
+                userAgentOverride = userAgentOverride,
+                primaryOpener = { it.openConnection() as HttpURLConnection },
+                alternateOpener = alternateConnectionOpener(),
+            )
+        }
 
-    private fun fetch(url: String, userAgentOverride: String?): Response {
+    internal fun fetchWithAlternatePath(
+        url: String,
+        userAgentOverride: String?,
+        primaryOpener: (URL) -> HttpURLConnection,
+        alternateOpener: ((URL) -> HttpURLConnection)?,
+    ): Result<Response> {
+        val primary = runCatching { fetch(url, userAgentOverride, primaryOpener) }
+        if (primary.isSuccess) return primary
+        if (primary.exceptionOrNull() is SubscriptionHwidRequired) return primary
+        val fallback = alternateOpener ?: return primary
+        val retried = runCatching { fetch(url, userAgentOverride, fallback) }
+        return if (retried.isSuccess || retried.exceptionOrNull() is SubscriptionHwidRequired) {
+            retried
+        } else {
+            primary
+        }
+    }
+
+    private fun alternateConnectionOpener(): ((URL) -> HttpURLConnection)? {
+        val tunnelProxy = CoreManager.tunnelProxy
+        if (tunnelProxy != null) {
+            return { target -> target.openConnection(tunnelProxy) as HttpURLConnection }
+        }
+        if (!CoreManager.isActive) return null
+        val app = runCatching { LeanApp.instance }.getOrNull() ?: return null
+        val physical = PhysicalNetwork.find(app) ?: return null
+        return { target -> physical.openConnection(target) as HttpURLConnection }
+    }
+
+    private fun fetch(
+        url: String,
+        userAgentOverride: String?,
+        openConnection: (URL) -> HttpURLConnection,
+    ): Response {
         val ua = userAgentOverride ?: userAgent
         val identitySent = sendHwid && hwid.isNotBlank()
         var currentUrl = url.substringBefore('#').replace("{hwid}", hwid).replace("{HWID}", hwid)
@@ -65,7 +109,7 @@ object Http {
             val onOriginHost = originHost.isNotEmpty() &&
                 runCatching { URL(currentUrl).host }.getOrNull().equals(originHost, ignoreCase = true)
             val sendIdentity = identitySent && onOriginHost
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val conn = openConnection(URL(currentUrl)).apply {
                 applyHeaders(ua, sendIdentity)
                 connectTimeout = minOf(connectTimeout, remaining)
                 readTimeout = minOf(readTimeout, remaining)
@@ -110,11 +154,13 @@ object Http {
                     null -> "empty"
                     else -> "base64/text"
                 }
-                Log.i(
-                    TAG,
-                    "subscription fetch: ua='$ua' hwid=${if (sendIdentity) "sent" else "off"} " +
-                        "code=$code bodyLen=${body.length} format=$format hops=$hops",
-                )
+                runCatching {
+                    Log.i(
+                        TAG,
+                        "subscription fetch: ua='$ua' hwid=${if (sendIdentity) "sent" else "off"} " +
+                            "code=$code bodyLen=${body.length} format=$format hops=$hops",
+                    )
+                }
                 return Response(body, headers)
             } finally {
                 conn.disconnect()

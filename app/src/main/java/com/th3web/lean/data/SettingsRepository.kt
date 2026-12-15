@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
 import com.th3web.lean.BuildConfig
+import com.th3web.lean.core.LocalProxyAuth
 import com.th3web.lean.data.net.CrashReporter
 
 @JvmInline
@@ -89,6 +90,9 @@ data class Settings(
     @SerialName("service_mode") val serviceMode: String = SettingsDefaults.SERVICE_MODE,
     @SerialName("proxy_port") val proxyPort: Int = SettingsDefaults.PROXY_PORT,
     @SerialName("proxy_allow_lan") val proxyAllowLan: Boolean = SettingsDefaults.PROXY_ALLOW_LAN,
+    @SerialName("proxy_auth") val proxyAuth: Boolean = SettingsDefaults.PROXY_AUTH,
+    @SerialName("proxy_user") val proxyUser: String = SettingsDefaults.PROXY_USER,
+    @SerialName("proxy_password") val proxyPassword: String = "",
     @SerialName("tun_stack") val tunStack: String = SettingsDefaults.TUN_STACK,
     @SerialName("tun_mtu") val tunMtu: Int = SettingsDefaults.TUN_MTU,
     @SerialName("sniff_enabled") val sniffEnabled: Boolean = SettingsDefaults.SNIFF_ENABLED,
@@ -166,6 +170,16 @@ data class Settings(
     val bgImageAlign: String = SettingsDefaults.BG_IMAGE_ALIGN,
     val glassPanels: Boolean = false,
     val glassTint: Int = SettingsDefaults.GLASS_TINT,
+    val nySnow: Boolean = false,
+    val nySnowDensity: Int = SettingsDefaults.NY_SNOW_DENSITY,
+    val nySnowSize: Int = SettingsDefaults.NY_SNOW_SIZE,
+    val nySnowSpeed: Int = SettingsDefaults.NY_SNOW_SPEED,
+    val nySnowWind: Int = SettingsDefaults.NY_SNOW_WIND,
+    val nyGarland: Boolean = false,
+    val nyGarlandStyle: String = SettingsDefaults.NY_GARLAND_STYLE,
+    val nyGarlandMode: String = SettingsDefaults.NY_GARLAND_MODE,
+    val nyGarlandBrightness: Int = SettingsDefaults.NY_GARLAND_BRIGHTNESS,
+    val nyFrost: Boolean = false,
     val sysbarInk: String = "auto",
     val splashTheme: Boolean = true,
 
@@ -204,6 +218,9 @@ class SettingsRepository(
             serviceMode = p[SettingsKeys.SERVICE_MODE] ?: SettingsDefaults.SERVICE_MODE,
             proxyPort = p[SettingsKeys.PROXY_PORT] ?: SettingsDefaults.PROXY_PORT,
             proxyAllowLan = p[SettingsKeys.PROXY_ALLOW_LAN] ?: SettingsDefaults.PROXY_ALLOW_LAN,
+            proxyAuth = p[SettingsKeys.PROXY_AUTH] ?: SettingsDefaults.PROXY_AUTH,
+            proxyUser = p[SettingsKeys.PROXY_USER] ?: SettingsDefaults.PROXY_USER,
+            proxyPassword = p[SettingsKeys.PROXY_PASSWORD] ?: "",
             ipv6 = p[SettingsKeys.IPV6] ?: SettingsDefaults.IPV6,
             tunStack = p[SettingsKeys.TUN_STACK] ?: SettingsDefaults.TUN_STACK,
             tunMtu = p[SettingsKeys.TUN_MTU] ?: SettingsDefaults.TUN_MTU,
@@ -327,6 +344,16 @@ class SettingsRepository(
             bgImageAlign = AppearanceNorm.bgImageAlign(p[SettingsKeys.BG_IMAGE_ALIGN]),
             glassPanels = p[SettingsKeys.GLASS_PANELS] ?: false,
             glassTint = AppearanceNorm.glassTint(p[SettingsKeys.GLASS_TINT]),
+            nySnow = p[SettingsKeys.NY_SNOW] ?: (AppearanceNorm.bgStyle(p[SettingsKeys.BG_STYLE]) == "snow"),
+            nySnowDensity = AppearanceNorm.nySnowDensity(p[SettingsKeys.NY_SNOW_DENSITY]),
+            nySnowSize = AppearanceNorm.nySnowSize(p[SettingsKeys.NY_SNOW_SIZE]),
+            nySnowSpeed = AppearanceNorm.nySnowSpeed(p[SettingsKeys.NY_SNOW_SPEED]),
+            nySnowWind = AppearanceNorm.nySnowWind(p[SettingsKeys.NY_SNOW_WIND]),
+            nyGarland = p[SettingsKeys.NY_GARLAND] ?: false,
+            nyGarlandStyle = AppearanceNorm.nyGarlandStyle(p[SettingsKeys.NY_GARLAND_STYLE]),
+            nyGarlandMode = AppearanceNorm.nyGarlandMode(p[SettingsKeys.NY_GARLAND_MODE]),
+            nyGarlandBrightness = AppearanceNorm.nyGarlandBrightness(p[SettingsKeys.NY_GARLAND_BRIGHTNESS]),
+            nyFrost = p[SettingsKeys.NY_FROST] ?: false,
             sysbarInk = AppearanceNorm.sysbarInk(p[SettingsKeys.SYSBAR_INK]),
             splashTheme = p[SettingsKeys.SPLASH_THEME] ?: true,
             wgDnsThroughTunnel = p[SettingsKeys.WG_DNS_TUNNEL] ?: true,
@@ -432,6 +459,9 @@ class SettingsRepository(
     suspend fun setServiceMode(value: String) = edit { it[SettingsKeys.SERVICE_MODE] = value }
     suspend fun setProxyPort(value: Int) = edit { it[SettingsKeys.PROXY_PORT] = value }
     suspend fun setProxyAllowLan(value: Boolean) = edit { it[SettingsKeys.PROXY_ALLOW_LAN] = value }
+    suspend fun setProxyAuth(value: Boolean) = edit { it[SettingsKeys.PROXY_AUTH] = value }
+    suspend fun setProxyUser(value: String) = edit { it[SettingsKeys.PROXY_USER] = value }
+    suspend fun setProxyPassword(value: String) = edit { it[SettingsKeys.PROXY_PASSWORD] = value }
     suspend fun setThemeMode(value: String) = edit { it[SettingsKeys.THEME_MODE] = value }
     suspend fun setLanguage(value: String) = edit { it[SettingsKeys.LANGUAGE] = value }
     suspend fun setServerSort(value: String) = edit { it[SettingsKeys.SERVER_SORT] = value }
@@ -516,6 +546,16 @@ class SettingsRepository(
     suspend fun setBgImageAlign(value: String) = edit { it[SettingsKeys.BG_IMAGE_ALIGN] = value }
     suspend fun setGlassPanels(value: Boolean) = edit { it[SettingsKeys.GLASS_PANELS] = value }
     suspend fun setGlassTint(value: Int) = edit { it[SettingsKeys.GLASS_TINT] = value }
+    suspend fun setNySnow(value: Boolean) = edit { it[SettingsKeys.NY_SNOW] = value }
+    suspend fun setNySnowDensity(value: Int) = edit { it[SettingsKeys.NY_SNOW_DENSITY] = value }
+    suspend fun setNySnowSize(value: Int) = edit { it[SettingsKeys.NY_SNOW_SIZE] = value }
+    suspend fun setNySnowSpeed(value: Int) = edit { it[SettingsKeys.NY_SNOW_SPEED] = value }
+    suspend fun setNySnowWind(value: Int) = edit { it[SettingsKeys.NY_SNOW_WIND] = value }
+    suspend fun setNyGarland(value: Boolean) = edit { it[SettingsKeys.NY_GARLAND] = value }
+    suspend fun setNyGarlandStyle(value: String) = edit { it[SettingsKeys.NY_GARLAND_STYLE] = value }
+    suspend fun setNyGarlandMode(value: String) = edit { it[SettingsKeys.NY_GARLAND_MODE] = value }
+    suspend fun setNyGarlandBrightness(value: Int) = edit { it[SettingsKeys.NY_GARLAND_BRIGHTNESS] = value }
+    suspend fun setNyFrost(value: Boolean) = edit { it[SettingsKeys.NY_FROST] = value }
     suspend fun setSysbarInk(value: String) = edit { it[SettingsKeys.SYSBAR_INK] = value }
     suspend fun setSplashTheme(value: Boolean) = edit { it[SettingsKeys.SPLASH_THEME] = value }
 
@@ -583,17 +623,32 @@ class SettingsRepository(
             prefs[SettingsKeys.BG_IMAGE_ALIGN] = p.bgImageAlign
             prefs[SettingsKeys.GLASS_PANELS] = p.glassPanels
             prefs[SettingsKeys.GLASS_TINT] = p.glassTint
+            prefs[SettingsKeys.NY_SNOW] = p.nySnow
+            prefs[SettingsKeys.NY_SNOW_DENSITY] = p.nySnowDensity
+            prefs[SettingsKeys.NY_SNOW_SIZE] = p.nySnowSize
+            prefs[SettingsKeys.NY_SNOW_SPEED] = p.nySnowSpeed
+            prefs[SettingsKeys.NY_SNOW_WIND] = p.nySnowWind
+            prefs[SettingsKeys.NY_GARLAND] = p.nyGarland
+            prefs[SettingsKeys.NY_GARLAND_STYLE] = p.nyGarlandStyle
+            prefs[SettingsKeys.NY_GARLAND_MODE] = p.nyGarlandMode
+            prefs[SettingsKeys.NY_GARLAND_BRIGHTNESS] = p.nyGarlandBrightness
+            prefs[SettingsKeys.NY_FROST] = p.nyFrost
             prefs[SettingsKeys.SYSBAR_INK] = p.sysbarInk
             prefs[SettingsKeys.SPLASH_THEME] = p.splashTheme
         }
     }
 
     suspend fun setAll(imported: Settings, importedFields: Set<String>? = null) {
-        val s = SettingsRestore.merge(
+        val merged = SettingsRestore.merge(
             current = if (importedFields == null) imported else upstream.first(),
             imported = imported,
             importedFields = importedFields,
         )
+        val s = if (merged.proxyAuth && merged.proxyPassword.isBlank()) {
+            merged.copy(proxyPassword = LocalProxyAuth.newPassword())
+        } else {
+            merged
+        }
         if (!s.crashReporting) CrashReporter.setEnabled(context, false)
         edit { p ->
             p[SettingsKeys.SCHEMA_VERSION] = SettingsDefaults.SCHEMA_VERSION
@@ -605,6 +660,9 @@ class SettingsRepository(
             p[SettingsKeys.SERVICE_MODE] = s.serviceMode
             p[SettingsKeys.PROXY_PORT] = s.proxyPort
             p[SettingsKeys.PROXY_ALLOW_LAN] = s.proxyAllowLan
+            p[SettingsKeys.PROXY_AUTH] = s.proxyAuth
+            p[SettingsKeys.PROXY_USER] = s.proxyUser
+            p[SettingsKeys.PROXY_PASSWORD] = s.proxyPassword
             p[SettingsKeys.IPV6] = s.ipv6
             p[SettingsKeys.TUN_STACK] = s.tunStack
             p[SettingsKeys.TUN_MTU] = s.tunMtu
@@ -724,6 +782,16 @@ class SettingsRepository(
             p[SettingsKeys.BG_IMAGE_ALIGN] = s.bgImageAlign
             p[SettingsKeys.GLASS_PANELS] = s.glassPanels
             p[SettingsKeys.GLASS_TINT] = s.glassTint
+            p[SettingsKeys.NY_SNOW] = s.nySnow
+            p[SettingsKeys.NY_SNOW_DENSITY] = s.nySnowDensity
+            p[SettingsKeys.NY_SNOW_SIZE] = s.nySnowSize
+            p[SettingsKeys.NY_SNOW_SPEED] = s.nySnowSpeed
+            p[SettingsKeys.NY_SNOW_WIND] = s.nySnowWind
+            p[SettingsKeys.NY_GARLAND] = s.nyGarland
+            p[SettingsKeys.NY_GARLAND_STYLE] = s.nyGarlandStyle
+            p[SettingsKeys.NY_GARLAND_MODE] = s.nyGarlandMode
+            p[SettingsKeys.NY_GARLAND_BRIGHTNESS] = s.nyGarlandBrightness
+            p[SettingsKeys.NY_FROST] = s.nyFrost
             p[SettingsKeys.SYSBAR_INK] = s.sysbarInk
             p[SettingsKeys.SPLASH_THEME] = s.splashTheme
             p[SettingsKeys.WG_DNS_TUNNEL] = s.wgDnsThroughTunnel

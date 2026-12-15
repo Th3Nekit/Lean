@@ -1,5 +1,7 @@
 package com.th3web.lean.data.net
 
+import com.th3web.lean.core.LocalProxyAuth
+
 internal object CrashRedactor {
     const val MAX_MESSAGE_CHARS = 1_000
     const val MAX_STACK_TRACE_CHARS = 12_000
@@ -30,7 +32,7 @@ internal object CrashRedactor {
         RegexOption.IGNORE_CASE,
     )
     private val uriUserInfo = Regex(
-        "\\b(https?://)[^\\s/@]+@",
+        "\\b([a-z][a-z0-9+.-]*://)[^\\s/@]+@",
         RegexOption.IGNORE_CASE,
     )
     private val authorizationHeader = Regex(
@@ -137,6 +139,9 @@ internal object CrashRedactor {
                 "${match.groupValues[3]}${match.groupValues[4]}$REDACTED"
         }
         safe = uuid.replace(safe, REDACTED)
+        if (LocalProxyAuth.password.isNotEmpty() && safe.contains(LocalProxyAuth.password)) {
+            safe = safe.replace(LocalProxyAuth.password, REDACTED)
+        }
         return bound(safe, maxChars, inputWasTruncated || safe.length > maxChars, keepTail)
     }
 

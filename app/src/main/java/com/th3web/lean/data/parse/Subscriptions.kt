@@ -26,7 +26,7 @@ object Subscriptions {
             if (SubscriptionHwidRequired.isRejectionBody(sniffSrc)) throw SubscriptionHwidRequired()
             val sniff = sniffSrc.removePrefix("\uFEFF")
             if (sniff.startsWith("[") || sniff.startsWith("{")) {
-                val jsonProfiles = XrayConfig.parse(sniff)
+                val jsonProfiles = XrayConfig.parse(sniff).ifEmpty { ProxyConfigFiles.parse(sniff) }
                 if (jsonProfiles.isNotEmpty()) {
                     rejectPlaceholder(jsonProfiles)
                     return ParsedSubscription(jsonProfiles, BodyDirectives())
@@ -39,7 +39,7 @@ object Subscriptions {
             val directives = extractDirectives(lines)
             val shareProfiles = lines.filterNot { it.startsWith("#") }
                 .mapNotNull { ShareLinks.parse(it) }
-            val profiles = shareProfiles + wgProfiles
+            val profiles = (shareProfiles + wgProfiles).ifEmpty { ProxyConfigFiles.parse(candidate) }
             if (profiles.isNotEmpty() || directives != BodyDirectives()) {
                 rejectPlaceholder(profiles)
                 return ParsedSubscription(profiles, directives)
@@ -123,6 +123,8 @@ object Subscriptions {
                         ?: titleLines.drop(1).joinToString("\n").ifEmpty { null },
                 )
             }
+            l.startsWith("#profile-description:") -> d = d.copy(
+                description = maybeBase64(l.substring(21)).trim().ifEmpty { null })
             l.startsWith("#profile-update-interval:") -> d = d.copy(
                 updateIntervalMs = l.substring(25).trim().toLongOrNull()
                     ?.takeIf { it > 0 }?.times(3_600_000L))

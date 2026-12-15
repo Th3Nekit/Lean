@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.net.Network
 import android.net.VpnService
 import android.os.Build
@@ -16,6 +17,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import java.io.FileDescriptor
 import java.io.IOException
 import java.net.InetAddress
@@ -62,14 +64,16 @@ import com.th3web.lean.core.engine.NekoTunnelSession
 import com.th3web.lean.core.engine.TrafficAccumulator
 import com.th3web.lean.core.network.DefaultNetworkTransition
 import com.th3web.lean.data.net.PhysicalNetwork
+import com.th3web.lean.data.net.ProbeRoute
 import com.th3web.lean.core.plugin.PluginBinding
-import com.th3web.lean.core.plugin.PluginFailure
 import com.th3web.lean.core.plugin.PluginSession
 import com.th3web.lean.core.root.RootCapture
 import com.th3web.lean.core.tun.AwgTunSpec
 import com.th3web.lean.core.tun.TunRuntimePolicy
 import com.th3web.lean.core.tun.VpnTunController
 import com.th3web.lean.data.Settings
+import com.th3web.lean.data.AutoPick
+import com.th3web.lean.data.SettingsDefaults
 import com.th3web.lean.data.net.ConnectionChecker
 import com.th3web.lean.data.net.ProbeRouteLost
 import com.th3web.lean.data.model.Outbound
@@ -101,15 +105,20 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
     @Volatile private var wakeLockEnabled: Boolean = true
 
-    @Volatile private var autoRecoverEnabled: Boolean = true
+    @Volatile private var activeProxyPort: Int = 0
 
-    private val dozePause = DozePause(box = { activeBox }, enabled = { dozePauseEnabled })
+    private val dozePause = DozePause(
+        box = { activeBox },
+        enabled = { dozePauseEnabled },
+        onWake = { onDeviceWake(fromDoze = true) },
+    )
 
     private val tunnelWakeLock by lazy { TunnelWakeLock(this) { wakeLockEnabled } }
 
     private val outageLog by lazy { TunnelOutageLog(this, servicePrefs) }
 
     private var idleReceiver: BroadcastReceiver? = null
+    private var removeForegroundListener: (() -> Unit)? = null
     @Volatile private var activeUsesNeko = false
     @Volatile private var statusClient: CoreStatusClient? = null
 
@@ -119,6 +128,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         getSharedPreferences(SERVICE_PREFS, Context.MODE_PRIVATE)
     }
     @Volatile private var serviceDestroyed = false
+    @Volatile private var lastStartId = 0
     @Volatile private var connectedName: String? = null
 
     @Volatile private var activeProfileId: String? = null
@@ -147,7 +157,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
                 override fun showConnectingNotification() {
                     stopNotificationUpdates()
-                    startForeground(NOTIFICATION_ID, notification(getString(R.string.notif_connecting)))
+                    startForegroundCompat(notification(getString(R.string.notif_connecting)))
                 }
 
                 override fun showConnectedNotification(profileId: String) {
@@ -159,7 +169,8 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                     stopNotificationUpdates()
                     if (failoverJob?.isActive == true) return
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    val id = lastStartId
+                    if (id > 0) stopSelf(id) else stopSelf()
                 }
             },
         )
@@ -167,7 +178,9 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
     private val awgNative = JniAmneziaWgNative()
 
-    private val pluginSession by lazy { PluginSession(this) }
+    private val pluginSession by lazy {
+        PluginSession(this, onPluginRestarted = ::onPluginProcessRestarted)
+    }
 
     private val rootCapture by lazy { RootCapture.get(this) }
     @Volatile private var rootPorts: SingBoxConfig.RootPorts? = null
@@ -187,7 +200,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                 ActiveNativeService.install(this@LeanVpnService)
                 tunController.setUnderlyingNetwork(generation, networkMonitor.currentNetwork())
                 tunMs = System.currentTimeMillis() - beganAt
-                startPluginHelpers(config)
+                startPluginHelpers(generation, config)
                 helpersMs = System.currentTimeMillis() - beganAt - tunMs
             } catch (error: Throwable) {
                 runCatching { pluginSession.stopAll() }
@@ -354,8 +367,10 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
     @Synchronized
     private fun onConnectionFailed(allowRecovery: Boolean = false) {
-        val autoFailover = LeanApp.instance.settings.state.value.autoFailover
-        if (!autoFailover && !(allowRecovery && autoRecoverEnabled)) return
+        val currentSettings = LeanApp.instance.settings.state.value
+        val autoFailover = currentSettings.autoFailover
+        val autoRecover = currentSettings.autoRecover
+        if (!autoFailover && !(allowRecovery && autoRecover)) return
         if (failoverJob?.isActive == true) return
         if (allowRecovery && SystemClock.elapsedRealtime() < recoveryRestUntil) return
         val current = activeProfileId ?: return
@@ -367,8 +382,10 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         failoverJob = scope.launch {
             delay(wait)
             if (serviceDestroyed || !coordinator.isCurrentGeneration(generation)) return@launch
-            val failoverEnabled = LeanApp.instance.settings.state.value.autoFailover
-            if (!failoverEnabled && !(allowRecovery && autoRecoverEnabled)) {
+            val latestSettings = LeanApp.instance.settings.state.value
+            val failoverEnabled = latestSettings.autoFailover
+            val recoverEnabled = latestSettings.autoRecover
+            if (!failoverEnabled && !(allowRecovery && recoverEnabled)) {
                 if (CoreManager.state.value is VpnState.Error) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -389,7 +406,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                     coordinator.submit(DesiredConnection.Running(profileId = move.to))
                 }
                 FailoverPolicy.Move.Stop -> {
-                    if (allowRecovery && autoRecoverEnabled) {
+                    if (allowRecovery && recoverEnabled) {
                         CoreManager.appendLog(tr("⚠ восстановить пока не удалось — туннель оставлен, проверки продолжаются"))
                         recoveryRestUntil = SystemClock.elapsedRealtime() + RECOVERY_PAUSE_MS
                         failoverRound.reset()
@@ -453,6 +470,12 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
             if (generation != 0L) handleDefaultNetwork(generation, network, transition)
         }
         startIdleWatch()
+        removeForegroundListener = LeanForeground.addListener { visible ->
+            if (visible && !serviceDestroyed) {
+                refreshConnectedNotification()
+                statusClient?.onForegroundResumed()
+            }
+        }
         scope.launch(Dispatchers.IO) { runCatching { rootCapture.clearStale() } }
         scope.launch {
             LeanApp.instance.settings.flow
@@ -472,24 +495,33 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                     tunnelWakeLock.settingChanged()
                 }
         }
-        scope.launch {
-            LeanApp.instance.settings.flow
-                .map { it.autoRecover }
-                .distinctUntilChanged()
-                .collect { autoRecoverEnabled = it }
-        }
     }
 
     private fun startIdleWatch() {
         if (idleReceiver != null) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val listener = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED) return
-                dozePause.idleChanged(deviceIsIdle())
+                when (intent?.action) {
+                    PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                        val idle = deviceIsIdle()
+                        val wasPaused = dozePause.paused
+                        dozePause.idleChanged(idle)
+                        if (!idle && !wasPaused) onDeviceWake(fromDoze = true)
+                    }
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        refreshConnectedNotification()
+                        onDeviceWake(fromDoze = false)
+                    }
+                }
             }
         }
-        val filter = IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        val filter = IntentFilter().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            }
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(listener, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -498,6 +530,47 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                 registerReceiver(listener, filter)
             }
         }.onSuccess { idleReceiver = listener }
+    }
+
+    private fun onDeviceWake(fromDoze: Boolean) {
+        val generation = activeGeneration
+        if (serviceDestroyed || generation == 0L || !coordinator.isCurrentGeneration(generation)) return
+        tunnelWakeLock.ensureHeld()
+        scope.launch(Dispatchers.IO) {
+            if (serviceDestroyed || activeGeneration != generation || !coordinator.isCurrentGeneration(generation)) {
+                return@launch
+            }
+            runCatching { tunController.setUnderlyingNetwork(generation, networkMonitor.currentNetwork()) }
+            statusClient?.onWakeFromIdle(forceProbe = fromDoze)
+        }
+    }
+
+    private fun onPluginProcessRestarted() {
+        val generation = activeGeneration
+        if (serviceDestroyed || generation == 0L || !activeUsesNeko || !coordinator.isCurrentGeneration(generation)) {
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            if (serviceDestroyed || activeGeneration != generation || !activeUsesNeko) return@launch
+            runCatching { activeBox?.resetNetwork() }
+        }
+    }
+
+    private fun isDeviceInteractive(): Boolean = runCatching {
+        getSystemService(PowerManager::class.java)?.isInteractive != false
+    }.getOrDefault(true)
+
+    private fun startForegroundCompat(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notif,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notif)
+        }
     }
 
     private fun deviceIsIdle(): Boolean = runCatching {
@@ -516,6 +589,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (serviceDestroyed) return START_NOT_STICKY
+        lastStartId = startId
         val action = intent?.action
         if (isSystemVpnStart(action)) return startFromSystem()
         val desired = when {
@@ -586,7 +660,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         }
         CoreManager.appendLog(tr("… Запуск подключения системой (always-on / восстановление)"))
         runCatching {
-            startForeground(NOTIFICATION_ID, notification(getString(R.string.notif_connecting)))
+            startForegroundCompat(notification(getString(R.string.notif_connecting)))
         }.onFailure {
             CoreManager.appendLog(tr("✖ система не дала показать уведомление: %s").format(it.message.orEmpty()))
             stopSelf()
@@ -609,6 +683,12 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!serviceDestroyed && activeGeneration != 0L) {
+            tunnelWakeLock.ensureHeld()
+        }
+    }
+
     override fun onRevoke() {
         CoreManager.appendLog(tr("⚠ VPN отозван системой"))
         CoreManager.appendLog(
@@ -621,18 +701,28 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
     override fun onDestroy() {
         serviceDestroyed = true
         statePublisher.onDestroyed()
+        val wasActive = ActiveNativeService.currentOrNull() === this
         ActiveNativeService.uninstall(this)
         val status = statusClient
         statusClient = null
+        val portToUnregister = activeProxyPort
+        activeProxyPort = 0
+        if (portToUnregister != 0) LocalProxyAuth.unregisterPort(portToUnregister)
         val hadRootCapture = rootCapture.active
-        if (hadRootCapture) CoreManager.setTunnelProxy(null)
+        if (wasActive || hadRootCapture) CoreManager.setTunnelProxy(null)
         idleReceiver?.let { receiver ->
             idleReceiver = null
             runCatching { unregisterReceiver(receiver) }
         }
+        removeForegroundListener?.let { remove ->
+            removeForegroundListener = null
+            runCatching { remove() }
+        }
         resetFailover()
-        CoreManager.setConnectedSince(0L)
-        CoreManager.setProtectHook(null)
+        if (wasActive) {
+            CoreManager.setConnectedSince(0L)
+            CoreManager.setProtectHook(null)
+        }
         runCatching { tunnelWakeLock.sessionStopped() }
         Thread({ releaseAfterDestroy(status, hadRootCapture) }, "lean-service-teardown").start()
         super.onDestroy()
@@ -665,7 +755,22 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
     override fun protectSocket(fd: Int) {
         val ok = runCatching { protect(fd) }.getOrDefault(false)
-        if (!ok) Log.d(TAG, "protect($fd) failed — socket stays on the tunnel")
+        if (ok) return
+        if (!bindSocketToPhysical(fd)) {
+            Log.d(TAG, "protect($fd) failed — socket stays on the tunnel")
+        }
+    }
+
+    private fun bindSocketToPhysical(fd: Int): Boolean {
+        val physical = networkMonitor.currentNetwork()
+        if (physical != null) {
+            val bound = runCatching {
+                ParcelFileDescriptor.fromFd(fd).use { physical.bindSocket(it.fileDescriptor) }
+                true
+            }.getOrDefault(false)
+            if (bound) return true
+        }
+        return ProbeRoute.bindPastVpn(this, fd)
     }
 
     override fun currentNetwork(): Network? = networkMonitor.currentNetwork()
@@ -676,14 +781,22 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
 
     private suspend fun resolveProfiles(profileId: String): List<Profile> {
         val all = LeanApp.instance.profiles.state.value.profiles
+        val known = all.filter(AutoPick::isAutoCompatible).associateBy { it.outbound }
         if (profileId == CoreManager.AUTO_PROFILE_ID) {
-            return all.filterNot { (it.outbound as? Outbound.WireGuard)?.awg != null }
+            val direct = all.filter(AutoPick::isAutoCompatible)
+            if (direct.isNotEmpty()) return direct
+            return all.filter { it.outbound is Outbound.Auto }
+                .flatMap { AutoPick.expandAutoProfile(it, known) }
+                .distinctBy { it.outbound }
                 .ifEmpty { error(getString(R.string.error_no_profile)) }
         }
-        return listOf(
-            LeanApp.instance.profiles.findProfile(profileId)
-                ?: error(getString(R.string.error_no_profile)),
-        )
+        val found = LeanApp.instance.profiles.findProfile(profileId)
+            ?: error(getString(R.string.error_no_profile))
+        if (found.outbound is Outbound.Auto) {
+            return AutoPick.expandAutoProfile(found, known)
+                .ifEmpty { error(getString(R.string.error_no_profile)) }
+        }
+        return listOf(found)
     }
 
     private suspend fun resolveProfiles(command: ConnectionCommand): List<Profile> {
@@ -703,13 +816,16 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         val startedAt = System.currentTimeMillis()
         val app = LeanApp.instance
         val settings = app.settings.flow.first()
+        val selected = if (profileId == CoreManager.AUTO_PROFILE_ID) null else app.profiles.findProfile(profileId)
+        val autoOutbound = selected?.outbound as? Outbound.Auto
         val profiles = resolveProfiles(profileId)
         require(profiles.none { (it.outbound as? Outbound.WireGuard)?.awg != null })
-        val connectedId = if (profileId == CoreManager.AUTO_PROFILE_ID) {
-            CoreManager.AUTO_PROFILE_ID
-        } else {
-            profiles.single().id
+        val connectedId = when {
+            profileId == CoreManager.AUTO_PROFILE_ID -> CoreManager.AUTO_PROFILE_ID
+            selected != null -> selected.id
+            else -> profiles.single().id
         }
+        val isAutoGroup = connectedId == CoreManager.AUTO_PROFILE_ID || autoOutbound != null
         pluginBindings = pluginSession.plan(profiles.map { it.id to it.outbound })
         val ports = if (SingBoxConfig.usesRootRedirect(settings)) rootCapture.allocatePorts() else null
         rootPorts = ports
@@ -720,35 +836,38 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                 it.profileId to SingBoxConfig.PluginPorts(it.localPort, it.mappingPort)
             },
             rootPorts = ports,
+            autoUrl = autoOutbound?.probeUrl.orEmpty(),
+            autoInterval = autoOutbound?.probeInterval.orEmpty(),
         )
         activeSettings = settings
         activeProfileId = connectedId
         showSpeed = settings.showSpeedInNotification
-        connectedName = if (connectedId == CoreManager.AUTO_PROFILE_ID) {
-            tr("Авто · быстрейший")
-        } else {
-            profiles.single().name
+        val label = when {
+            connectedId == CoreManager.AUTO_PROFILE_ID -> tr("Авто · быстрейший")
+            selected != null -> selected.name
+            else -> profiles.single().name
         }
+        connectedName = label
         configMs = System.currentTimeMillis() - startedAt
         return EngineConfig(
             profileId = connectedId,
             profiles = profiles,
             json = config,
             tunnelPolicy = settings.toTunRuntimePolicy(),
+            isAutoGroup = isAutoGroup,
+            displayName = label,
         )
     }
 
-    private fun startPluginHelpers(config: EngineConfig) {
+    private fun startPluginHelpers(generation: Long, config: EngineConfig) {
         if (pluginBindings.isEmpty()) return
         val byId = config.profiles.associateBy { it.id }
-        val failures = mutableListOf<PluginFailure>()
         val pairs = pluginBindings.mapNotNull { binding ->
             byId[binding.profileId]?.outbound?.let { binding to it }
         }
-        failures += pluginSession.spawnAll(pairs)
-        val notStarted = failures.map { it.profileId }.toSet()
-        val spawned = pairs.map { it.first }.filter { it.profileId !in notStarted }
-        failures += pluginSession.awaitAllReady(spawned)
+        val settings = activeSettings ?: LeanApp.instance.settings.state.value
+        val failures = pluginSession.startAll(pairs, settings) { !isGenerationCurrent(generation) }
+        check(isGenerationCurrent(generation)) { "VPN generation cancelled while starting plugins" }
         if (failures.isEmpty()) return
 
         val deadIds = failures.map { it.profileId }.toSet()
@@ -773,11 +892,16 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         config: EngineConfig,
     ): NekoSessionObserver {
         check(coordinator.isCurrentGeneration(generation))
+        val settings = activeSettings ?: LeanApp.instance.settings.state.value
         val capture = rootPorts?.let { ports ->
-            val settings = activeSettings ?: LeanApp.instance.settings.state.value
             val warnings = rootCapture.start(settings, ports)
+            LocalProxyAuth.registerPort(ports.probe)
+            activeProxyPort = ports.probe
             CoreManager.setTunnelProxy(
-                java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", ports.probe)),
+                java.net.Proxy(
+                    java.net.Proxy.Type.HTTP,
+                    java.net.InetSocketAddress(LocalProxyAuth.LOOPBACK, ports.probe),
+                ),
             )
             CoreManager.appendLog(tr("▶ без VPN: трафик приложений перехватывает iptables (root)"))
             warnings.forEach { warning ->
@@ -791,6 +915,24 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
             }
             ports
         }
+        var registeredProxyPort = capture?.probe ?: 0
+        val proxyOnlyMode = capture == null && settings.serviceMode == SettingsDefaults.SERVICE_MODE_PROXY
+        if (proxyOnlyMode) {
+            val port = settings.proxyPort
+            if (settings.proxyAuth) {
+                val user = settings.proxyUser.ifBlank { LocalProxyAuth.USER }
+                val secret = settings.proxyPassword.ifBlank { LocalProxyAuth.password }
+                LocalProxyAuth.registerPort(port, user, secret)
+                registeredProxyPort = port
+                activeProxyPort = port
+            }
+            CoreManager.setTunnelProxy(
+                java.net.Proxy(
+                    java.net.Proxy.Type.HTTP,
+                    java.net.InetSocketAddress(LocalProxyAuth.LOOPBACK, port),
+                ),
+            )
+        }
         val status = CoreStatusClient(
             parentScope = scope,
             generation = generation,
@@ -799,21 +941,19 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
             profiles = config.profiles,
             cacheDir = cacheDir,
             healthCheckEnabled = {
-                (autoRecoverEnabled || LeanApp.instance.settings.state.value.autoFailover) &&
+                val current = LeanApp.instance.settings.state.value
+                (current.autoRecover || current.autoFailover) &&
                     networkMonitor.currentNetwork() != null
             },
             corePaused = { dozePause.paused },
             requestRestart = { recoverUnhealthyProfile(generation) },
-            verifyTransfer = {
-                val connection = CoreManager.tunnelConnectionFactory(this)
-                when (ConnectionChecker.sustainedCheck(openConnection = connection)) {
-                    is ConnectionChecker.SustainedResult.Survived -> true
-                    is ConnectionChecker.SustainedResult.Torn -> false
-                    ConnectionChecker.SustainedResult.Failed -> null
-                }
-            },
+            verifyTransfer = { verifySustainedTransfer() },
             onHealthy = { onHealthyConnection(generation) },
+            probeUrls = { ConnectionChecker.probeUrls(LeanApp.instance.settings.state.value.pingUrl) },
+            isAutoGroup = config.isAutoGroup,
         )
+        dozePauseEnabled = settings.dozePause
+        wakeLockEnabled = settings.wakeLock
         statusClient = status
         activeBox = box
         dozePause.coreStarted(deviceIdle = deviceIsIdle())
@@ -822,13 +962,17 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         CoreManager.setConnectedSince(connectedAtMillis)
         tunnelWakeLock.sessionStarted()
         outageLog.sessionStarted(connectedName)
-        CoreManager.setProtectHook(::protectRawFd, ::resolveProbeHost)
+        CoreManager.setProtectHook(::protectRawFd, ::resolveProbeHost, ::protect)
         scope.launch { LeanApp.instance.settings.setSelectedProfile(config.profileId) }
-        val description = if (config.profileId == CoreManager.AUTO_PROFILE_ID) {
-            tr("▶ Авто · быстрейший (%d серверов)").format(config.profiles.size)
-        } else {
-            val profile = config.profiles.single()
-            "▶ ${profile.name} (${profile.outbound.protocol})"
+        val description = when {
+            config.profileId == CoreManager.AUTO_PROFILE_ID ->
+                tr("▶ Авто · быстрейший (%d серверов)").format(config.profiles.size)
+            config.isAutoGroup ->
+                tr("▶ %s (Авто · %d серверов)").format(config.displayName, config.profiles.size)
+            else -> {
+                val profile = config.profiles.single()
+                "▶ ${profile.name} (${profile.outbound.protocol})"
+            }
         }
         CoreManager.appendLog(description)
         val requestedAt = connectRequestedAtMillis
@@ -843,9 +987,15 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
             )
         }
         return NekoSessionObserver {
+            if (registeredProxyPort != 0) {
+                LocalProxyAuth.unregisterPort(registeredProxyPort)
+                if (activeProxyPort == registeredProxyPort) activeProxyPort = 0
+            }
             if (capture != null) {
                 CoreManager.setTunnelProxy(null)
                 kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { rootCapture.stop() } }
+            } else if (proxyOnlyMode) {
+                CoreManager.setTunnelProxy(null)
             }
             if (statusClient === status) statusClient = null
             if (activeBox === box) {
@@ -869,7 +1019,9 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
             connectedName = profile.name
             connectedAtMillis = System.currentTimeMillis()
             CoreManager.setConnectedSince(connectedAtMillis)
-            CoreManager.setProtectHook(::protectRawFd, ::resolveProbeHost)
+            CoreManager.setProtectHook(::protectRawFd, ::resolveProbeHost, ::protect)
+            dozePauseEnabled = settings.dozePause
+            wakeLockEnabled = settings.wakeLock
             CoreManager.appendLog("▶ ${profile.name} (AmneziaWG)")
             tunnelWakeLock.sessionStarted()
             outageLog.sessionStarted(profile.name)
@@ -890,12 +1042,28 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         failoverRound.reset()
     }
 
+    private suspend fun verifySustainedTransfer(): Boolean? {
+        val connection = CoreManager.tunnelConnectionFactory(this)
+        return when (ConnectionChecker.sustainedCheck(openConnection = connection)) {
+            is ConnectionChecker.SustainedResult.Survived -> true
+            ConnectionChecker.SustainedResult.Failed -> null
+            is ConnectionChecker.SustainedResult.Torn -> {
+                delay(TORN_CONFIRM_DELAY_MS)
+                when (ConnectionChecker.sustainedCheck(openConnection = connection)) {
+                    is ConnectionChecker.SustainedResult.Survived -> true
+                    ConnectionChecker.SustainedResult.Failed -> null
+                    is ConnectionChecker.SustainedResult.Torn -> false
+                }
+            }
+        }
+    }
+
     private suspend fun checkAwgHealth(generation: Long) {
         val health = TunnelHealthCheck()
         delay(8_000L)
         while (activeGeneration == generation && coordinator.isCurrentGeneration(generation)) {
             val settings = LeanApp.instance.settings.state.value
-            if ((!autoRecoverEnabled && !settings.autoFailover) ||
+            if ((!settings.autoRecover && !settings.autoFailover) ||
                 networkMonitor.currentNetwork() == null || (dozePauseEnabled && deviceIsIdle())
             ) {
                 health.reset()
@@ -903,13 +1071,8 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                 continue
             }
             val connection = CoreManager.tunnelConnectionFactory(this)
-            val reachable = ConnectionChecker.check(settings.pingUrl, openConnection = connection)
-            val survived = if (reachable !is ConnectionChecker.CheckResult.Ok) false else
-                when (ConnectionChecker.sustainedCheck(openConnection = connection)) {
-                    is ConnectionChecker.SustainedResult.Survived -> true
-                    is ConnectionChecker.SustainedResult.Torn -> false
-                    ConnectionChecker.SustainedResult.Failed -> null
-                }
+            val reachable = ConnectionChecker.checkAny(settings.pingUrl, openConnection = connection)
+            val survived = if (reachable !is ConnectionChecker.CheckResult.Ok) false else verifySustainedTransfer()
             if (activeGeneration != generation || !coordinator.isCurrentGeneration(generation)) return
             if (networkMonitor.currentNetwork() == null) {
                 health.reset()
@@ -917,6 +1080,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                 continue
             }
             if (survived == null) {
+                onHealthyConnection(generation)
                 health.reset()
                 delay(TunnelHealthCheck.IDLE_BEFORE_PROBE_MS)
                 continue
@@ -1030,6 +1194,14 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
                     tr("⚠ смена сети: %s").format(error.message ?: error.javaClass.simpleName),
                 )
             }
+        if (transition is DefaultNetworkTransition.Handover) {
+            if (network != null) {
+                recoveryRestUntil = 0L
+                failoverRound.reset()
+                tunnelWakeLock.ensureHeld()
+            }
+            statusClient?.onNetworkHandover()
+        }
         if (activeUsesNeko &&
             transition is DefaultNetworkTransition.Handover &&
             activeSettings?.resetConnectionsOnNetworkChange == true
@@ -1142,6 +1314,13 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         return PendingIntent.getService(this, requestCode, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
+    private fun refreshConnectedNotification() {
+        val generation = activeGeneration
+        if (serviceDestroyed || generation == 0L || CoreManager.state.value !is VpnState.Connected) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.notify(NOTIFICATION_ID, connectedNotification(CoreManager.traffic.value)) }
+    }
+
     private fun startNotificationUpdates() {
         stopNotificationUpdates()
         val generation = activeGeneration
@@ -1153,6 +1332,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         notifJob = scope.launch {
             CoreManager.traffic.collect { traffic ->
                 if (serviceDestroyed || activeGeneration != generation) return@collect
+                if (!LeanForeground.visible && !isDeviceInteractive()) return@collect
                 val line = notificationSpeedLine(traffic)
                 if (line == shown) return@collect
                 shown = line
@@ -1189,6 +1369,7 @@ class LeanVpnService : VpnService(), NativeServiceBridge {
         private const val NETWORK_RULE_SETTLE_MS = 3_000L
 
         private const val RECOVERY_PAUSE_MS = 5L * 60 * 1_000
+        private const val TORN_CONFIRM_DELAY_MS = 1_200L
 
         private const val AWG_TRAFFIC_INTERVAL_MS = 1_000L
         private const val AWG_VERDICT_DELAY_MS = 8_000L

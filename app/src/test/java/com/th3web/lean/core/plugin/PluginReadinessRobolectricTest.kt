@@ -40,6 +40,44 @@ class PluginReadinessRobolectricTest {
     }
 
     @Test
+    fun aPortThatAsksForTheSessionPasswordIsAlsoReady() {
+        ServerSocket(0, 1, InetAddress.getByName(LOCALHOST)).use { server ->
+            val accepting = thread {
+                runCatching {
+                    server.accept().use { client ->
+                        client.getInputStream().read(ByteArray(4))
+                        client.getOutputStream().apply {
+                            write(byteArrayOf(0x05, 0x02))
+                            flush()
+                        }
+                    }
+                }
+            }
+            assertTrue(ready(server.localPort))
+            accepting.join(2_000)
+        }
+    }
+
+    @Test
+    fun aPortThatRefusesEveryMethodIsNotReady() {
+        ServerSocket(0, 1, InetAddress.getByName(LOCALHOST)).use { server ->
+            val accepting = thread {
+                runCatching {
+                    server.accept().use { client ->
+                        client.getInputStream().read(ByteArray(4))
+                        client.getOutputStream().apply {
+                            write(byteArrayOf(0x05, 0xFF.toByte()))
+                            flush()
+                        }
+                    }
+                }
+            }
+            assertFalse(ready(server.localPort))
+            accepting.join(2_000)
+        }
+    }
+
+    @Test
     fun aPortThatAcceptsButNeverAnswersIsNotReady() {
         ServerSocket(0, 1, InetAddress.getByName(LOCALHOST)).use { server ->
             val accepting = thread { runCatching { server.accept() } }
@@ -104,6 +142,23 @@ class PluginReadinessRobolectricTest {
         assertEquals(1, failed.size)
         assertEquals("mieru-node", failed.single().profileId)
         assertTrue(failed.single().reason.contains("Mieru"))
+    }
+
+    @Test
+    fun awaitAllReadyStopsPromptlyWhenCancelled() {
+        val session = PluginSession(RuntimeEnvironment.getApplication(), readyTimeoutMs = 5_000L)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        thread {
+            Thread.sleep(60)
+            cancelled.set(true)
+        }
+
+        val startedAt = System.nanoTime()
+        val failed = session.awaitAllReady(listOf(deadBinding("slow-node"))) { cancelled.get() }
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+
+        assertTrue(failed.isEmpty())
+        assertTrue("expected prompt cancel, took ${elapsedMs}ms", elapsedMs < 1_000L)
     }
 
     private fun deadBinding(profileId: String): PluginBinding {

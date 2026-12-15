@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.th3web.lean.core.LocalProxyAuth
 
 internal object SettingsKeys {
     val SCHEMA_VERSION = intPreferencesKey("settings_schema_version")
@@ -17,6 +18,9 @@ internal object SettingsKeys {
     val SERVICE_MODE = stringPreferencesKey("service_mode")
     val PROXY_PORT = intPreferencesKey("proxy_port")
     val PROXY_ALLOW_LAN = booleanPreferencesKey("proxy_allow_lan")
+    val PROXY_AUTH = booleanPreferencesKey("proxy_auth")
+    val PROXY_USER = stringPreferencesKey("proxy_user")
+    val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
     val IPV6 = booleanPreferencesKey("ipv6")
     val TUN_STACK = stringPreferencesKey("tun_stack")
     val TUN_MTU = intPreferencesKey("tun_mtu")
@@ -138,6 +142,16 @@ internal object SettingsKeys {
     val BG_IMAGE_ALIGN = stringPreferencesKey("bg_image_align")
     val GLASS_PANELS = booleanPreferencesKey("glass_panels")
     val GLASS_TINT = intPreferencesKey("glass_tint")
+    val NY_SNOW = booleanPreferencesKey("ny_snow")
+    val NY_SNOW_DENSITY = intPreferencesKey("ny_snow_density")
+    val NY_SNOW_SIZE = intPreferencesKey("ny_snow_size")
+    val NY_SNOW_SPEED = intPreferencesKey("ny_snow_speed")
+    val NY_SNOW_WIND = intPreferencesKey("ny_snow_wind")
+    val NY_GARLAND = booleanPreferencesKey("ny_garland")
+    val NY_GARLAND_STYLE = stringPreferencesKey("ny_garland_style")
+    val NY_GARLAND_MODE = stringPreferencesKey("ny_garland_mode")
+    val NY_GARLAND_BRIGHTNESS = intPreferencesKey("ny_garland_brightness")
+    val NY_FROST = booleanPreferencesKey("ny_frost")
     val SYSBAR_INK = stringPreferencesKey("sysbar_ink")
     val SPLASH_THEME = booleanPreferencesKey("splash_theme")
 
@@ -184,6 +198,10 @@ object SettingsMigration : DataMigration<Preferences> {
                 7 -> {
                     migrateToVersion8(preferences)
                     version = 8
+                }
+                8 -> {
+                    migrateToVersion9(preferences)
+                    version = 9
                 }
                 else -> error("Unsupported settings schema version: $version")
             }
@@ -243,6 +261,14 @@ object SettingsMigration : DataMigration<Preferences> {
     private fun migrateToVersion8(preferences: androidx.datastore.preferences.core.MutablePreferences) {
         preferences.putIfMissing(SettingsKeys.PROXY_PORT, SettingsDefaults.PROXY_PORT)
         preferences.putIfMissing(SettingsKeys.PROXY_ALLOW_LAN, SettingsDefaults.PROXY_ALLOW_LAN)
+    }
+
+    private fun migrateToVersion9(preferences: androidx.datastore.preferences.core.MutablePreferences) {
+        val localProxyInUse = preferences[SettingsKeys.SERVICE_MODE]
+            ?.let { it != SettingsDefaults.SERVICE_MODE_VPN } ?: false
+        preferences.putIfMissing(SettingsKeys.PROXY_AUTH, !localProxyInUse)
+        preferences.putIfMissing(SettingsKeys.PROXY_USER, SettingsDefaults.PROXY_USER)
+        preferences.putIfMissing(SettingsKeys.PROXY_PASSWORD, LocalProxyAuth.newPassword())
     }
 
     private fun migrateToVersion7(preferences: androidx.datastore.preferences.core.MutablePreferences) {
@@ -367,6 +393,16 @@ object SettingsMigration : DataMigration<Preferences> {
         preferences.putIfMissing(SettingsKeys.BG_IMAGE_ALIGN, SettingsDefaults.BG_IMAGE_ALIGN)
         preferences.putIfMissing(SettingsKeys.GLASS_PANELS, false)
         preferences.putIfMissing(SettingsKeys.GLASS_TINT, SettingsDefaults.GLASS_TINT)
+        preferences.putIfMissing(SettingsKeys.NY_SNOW, false)
+        preferences.putIfMissing(SettingsKeys.NY_SNOW_DENSITY, SettingsDefaults.NY_SNOW_DENSITY)
+        preferences.putIfMissing(SettingsKeys.NY_SNOW_SIZE, SettingsDefaults.NY_SNOW_SIZE)
+        preferences.putIfMissing(SettingsKeys.NY_SNOW_SPEED, SettingsDefaults.NY_SNOW_SPEED)
+        preferences.putIfMissing(SettingsKeys.NY_SNOW_WIND, SettingsDefaults.NY_SNOW_WIND)
+        preferences.putIfMissing(SettingsKeys.NY_GARLAND, false)
+        preferences.putIfMissing(SettingsKeys.NY_GARLAND_STYLE, SettingsDefaults.NY_GARLAND_STYLE)
+        preferences.putIfMissing(SettingsKeys.NY_GARLAND_MODE, SettingsDefaults.NY_GARLAND_MODE)
+        preferences.putIfMissing(SettingsKeys.NY_GARLAND_BRIGHTNESS, SettingsDefaults.NY_GARLAND_BRIGHTNESS)
+        preferences.putIfMissing(SettingsKeys.NY_FROST, false)
         preferences.putIfMissing(SettingsKeys.SYSBAR_INK, "auto")
         preferences.putIfMissing(SettingsKeys.SPLASH_THEME, true)
         preferences.putIfMissing(SettingsKeys.WG_DNS_TUNNEL, true)

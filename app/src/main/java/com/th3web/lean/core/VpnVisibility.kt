@@ -9,6 +9,7 @@ object VpnVisibility {
         "ru.vtb24.mobilebanking.android",
         "ru.alfabank.mobile.android",
         "com.idamob.tinkoff.android",
+        "com.tbank.tbank",
         "ru.raiffeisennews",
         "ru.gazprombank.android.mobilebank.app",
         "ru.mkb.mobile",
@@ -17,16 +18,56 @@ object VpnVisibility {
         "ru.bspb.mobile",
         "ru.uralsib.mobile",
         "ru.otpbank.mobile",
+        "ru.sovcomcard.halva.v1",
+        "ru.mts.bank",
+        "ru.ozon.bank",
+        "ru.yandex.bank",
+        "ru.pochtabank.dbo",
+        "ru.domrf.bank",
         "ru.nspk.mirpay",
         "ru.nspk.sbpay",
         "ru.gosuslugi.pgu",
+        "ru.gosuslugi.pos",
+        "ru.gosuslugi.auto",
+        "ru.gosuslugi.culture",
         "ru.mos.polis",
+        "ru.mos.app",
         "ru.fns.billing",
         "ru.nalog.lk",
     )
 
+    val RU_SERVICES_PACKAGES: Set<String> = setOf(
+        "ru.ozon.app.android",
+        "com.wildberries.ru",
+        "ru.yandex.taxi",
+        "ru.yandex.yandexmaps",
+        "ru.yandex.market",
+        "ru.yandex.music",
+        "com.yandex.browser",
+        "ru.yandex.mail",
+        "ru.yandex.disk",
+        "ru.yandex.searchplugin",
+        "com.avito.android",
+        "com.vkontakte.android",
+        "ru.oneme.app",
+        "ru.kinopoisk",
+        "ru.vk.store",
+        "ru.mts.mymts",
+        "ru.beeline.services",
+        "ru.megafon.mlk",
+        "ru.tele2.mytele2",
+        "com.octopod.russianpost.client.android",
+        "ru.tander.magnit",
+        "ru.pyaterochka.app.browser",
+        "com.lenta.mobile",
+        "ru.dublgis.dgismobile",
+    )
+
     fun installedCandidates(installed: Set<String>): Set<String> =
         BANKING_PACKAGES.intersect(installed)
+
+    fun installedRuServices(installed: Set<String>): Set<String> =
+        RU_SERVICES_PACKAGES.intersect(installed)
 
     fun withExcluded(current: Set<String>, add: Set<String>): Set<String> =
         if (add.isEmpty() || current.containsAll(add)) current else current + add

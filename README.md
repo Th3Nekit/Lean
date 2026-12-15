@@ -11,7 +11,7 @@
 
 VPN-клиент для Android 7.0 и новее.
 
-[![Версия](https://img.shields.io/badge/версия-1.3.1-B1C4E6)](../../releases/latest)
+[![Версия](https://img.shields.io/badge/версия-1.4.0-B1C4E6)](../../releases/latest)
 [![Платформа](https://img.shields.io/badge/Android-7.0%2B-3DDC84)](../../releases/latest)
 [![Лицензия](https://img.shields.io/badge/лицензия-GPL--3.0--or--later-6E8BB8)](LICENSE)
 

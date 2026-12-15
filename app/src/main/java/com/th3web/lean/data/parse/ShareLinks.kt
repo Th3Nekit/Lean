@@ -75,6 +75,7 @@ object ShareLinks {
             is Outbound.Naive -> naiveLink(profile.name, o)
             is Outbound.Mieru -> mieruLink(profile.name, o)
             is Outbound.Olcrtc -> olcrtcLink(profile.name, o)
+            is Outbound.Auto -> null
         }
     }.getOrNull()
 

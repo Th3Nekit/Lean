@@ -1,0 +1,11 @@
+Instant connect, disconnect and server switching: fixed 6–10 s stalls on disconnect and empty tunnels with no traffic after switching servers.
+
+Stable VLESS XHTTP over CDN and mobile networks under load and in online games, without timeouts or drops.
+
+Better background and post-Doze reliability: removed periodic drops, faster recovery after sleep and Wi-Fi/mobile handovers, and tunnel survives swiping the app away from recents.
+
+Server latency tests for XHTTP, WireGuard and AmneziaWG work again while VPN is active.
+
+Subscription auto-server support (Happ / INCY / Clash / Sing-box) with the real active server shown directly on the home screen.
+
+Subscription update diff sheet, customizable New Year effects (snow, garland and frost), one-tap Russian banking/services split-tunnel presets, .rf direct-DNS fixes, and password-protected local proxy by default.

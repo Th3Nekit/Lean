@@ -133,12 +133,14 @@ object UrlTestPinger {
         }.getOrNull() ?: return TransferVerdict.Unchecked
         val box: NekoBox = runCatching { LibcoreNekoCore(app).newInstance(config) }.getOrNull()
             ?: return TransferVerdict.Unchecked
+        LocalProxyAuth.registerPort(port)
         return try {
             val started = awaitNative(START_TIMEOUT_MS) { box.start() }
             if (started == null || started.isFailure) return TransferVerdict.Unchecked
             awaitNative(timeoutMs + TRANSFER_SLACK_MS) { transferThrough(port, timeoutMs) }
                 ?.getOrNull() ?: TransferVerdict.Failed
         } finally {
+            LocalProxyAuth.unregisterPort(port)
             awaitNative(CLOSE_TIMEOUT_MS) { box.close() }
         }
     }
@@ -204,6 +206,7 @@ object UrlTestPinger {
         }.getOrNull() ?: return null
         val box: NekoBox = runCatching { LibcoreNekoCore(app).newInstance(config) }.getOrNull()
             ?: return null
+        LocalProxyAuth.registerPort(port)
         return try {
             val started = awaitNative(START_TIMEOUT_MS) { box.start() }
             if (started == null || started.isFailure) return null
@@ -211,6 +214,7 @@ object UrlTestPinger {
                 loadThrough(port, timeoutMs)
             }?.getOrNull()
         } finally {
+            LocalProxyAuth.unregisterPort(port)
             awaitNative(CLOSE_TIMEOUT_MS) { box.close() }
         }
     }
@@ -304,8 +308,8 @@ object UrlTestPinger {
     private fun megabits(bytes: Long, nanos: Long): Double =
         if (bytes <= 0L || nanos <= 0L) 0.0 else bytes * 8_000.0 / nanos
 
-    private const val CORE_BUSY_WAIT_MS = 20_000L
-    private const val CORE_BUSY_POLL_MS = 200L
+    private const val CORE_BUSY_WAIT_MS = 8_000L
+    private const val CORE_BUSY_POLL_MS = 150L
 
     private const val MAX_CONCURRENT = 5
     private val concurrencyGate = Semaphore(MAX_CONCURRENT)

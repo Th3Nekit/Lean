@@ -313,6 +313,41 @@ class SettingsMigrationRobolectricTest {
     }
 
     @Test
+    fun freshSettingsLockTheLocalProxyWithGeneratedCredentials() = runBlocking {
+        val preferences = SettingsMigration.migrate(emptyPreferences())
+
+        assertTrue(preferences[SettingsKeys.PROXY_AUTH]!!)
+        assertEquals(SettingsDefaults.PROXY_USER, preferences[SettingsKeys.PROXY_USER])
+        assertEquals(24, preferences[SettingsKeys.PROXY_PASSWORD]!!.length)
+    }
+
+    @Test
+    fun upgradeLocksTheLocalProxyOfATunOnlyInstall() = runBlocking {
+        val v8Install = mutablePreferencesOf(
+            SettingsKeys.SCHEMA_VERSION to 8,
+            SettingsKeys.SERVICE_MODE to SettingsDefaults.SERVICE_MODE_VPN,
+        )
+
+        val preferences = SettingsMigration.migrate(v8Install)
+
+        assertTrue(preferences[SettingsKeys.PROXY_AUTH]!!)
+        assertTrue(preferences[SettingsKeys.PROXY_PASSWORD]!!.isNotEmpty())
+    }
+
+    @Test
+    fun upgradeLeavesAnAlreadyUsedLocalProxyOpen() = runBlocking {
+        val v8Install = mutablePreferencesOf(
+            SettingsKeys.SCHEMA_VERSION to 8,
+            SettingsKeys.SERVICE_MODE to SettingsDefaults.SERVICE_MODE_PROXY,
+        )
+
+        val preferences = SettingsMigration.migrate(v8Install)
+
+        assertFalse(preferences[SettingsKeys.PROXY_AUTH]!!)
+        assertTrue(preferences[SettingsKeys.PROXY_PASSWORD]!!.isNotEmpty())
+    }
+
+    @Test
     fun runningTheMigrationAgainIsIdempotent() = runBlocking {
         val first = SettingsMigration.migrate(emptyPreferences())
 

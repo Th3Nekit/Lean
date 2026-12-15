@@ -15,17 +15,23 @@ internal class TunnelWakeLock(
 
     private var wanted = false
 
+    @Synchronized
     fun sessionStarted() {
         wanted = true
         apply()
     }
 
+    @Synchronized
     fun sessionStopped() {
         wanted = false
         apply()
     }
 
+    @Synchronized
     fun settingChanged() = apply()
+
+    @Synchronized
+    fun ensureHeld() = apply()
 
     val held: Boolean get() = runCatching { lock?.isHeld == true }.getOrDefault(false)
 

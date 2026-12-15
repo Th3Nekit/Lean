@@ -50,6 +50,14 @@ object ClientSpoof {
                 "X-API-Version" to "1.0",
             ),
         )
+        token.startsWith("INCY/", ignoreCase = true) -> Resolved(
+            userAgent = token,
+            hwid = HwId.get(context),
+            extraHeaders = mapOf(
+                "x-client" to "INCY",
+                "X-Device-ID" to HwId.get(context),
+            ),
+        )
         token == "v2raytun" -> Resolved(V2RAYTUN_UA, HwId.get(context), emptyMap())
         else -> Resolved(resolveUa(token, defaultUa, context), HwId.get(context), emptyMap())
     }

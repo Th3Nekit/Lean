@@ -3,6 +3,7 @@ package com.th3web.lean.core
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -55,6 +56,8 @@ object SingBoxConfig {
         smoke: Boolean = false,
         plugins: Map<String, PluginPorts> = emptyMap(),
         rootPorts: RootPorts? = null,
+        autoUrl: String = "",
+        autoInterval: String = "",
     ): JsonObject = buildJsonObject {
         require(profiles.isNotEmpty()) { "SingBoxConfig.build: empty profile list" }
         require(profiles.none { (it.outbound as? Outbound.WireGuard)?.awg != null }) {
@@ -67,7 +70,10 @@ object SingBoxConfig {
         })
         val redirect = rootPorts?.takeIf { usesRootRedirect(settings) && !smoke }
         val fakeDnsEnabled = settings.fakeDns && !smoke && redirect == null
-        put("dns", dns(settings, fakeDnsEnabled))
+        val ruDirectActive = settings.ruDirect &&
+            settings.routingMode != RoutingMode.GLOBAL &&
+            settings.routingMode != RoutingMode.SELECTIVE
+        put("dns", dns(profiles, settings, fakeDnsEnabled, ruDirectActive))
         putJsonArray("inbounds") {
             if (smoke) {
                 add(smokeInbound())
@@ -89,7 +95,7 @@ object SingBoxConfig {
                     }
                 }
                 val testTags = AutoPick.candidates(profiles).map { "node-${it.id}" }
-                add(urltest(testTags, settings.pingUrl))
+                add(urltest(testTags, autoUrl.ifBlank { settings.pingUrl }, autoInterval))
                 add(selector(tags))
             } else {
                 val only = profiles.first()
@@ -134,14 +140,20 @@ object SingBoxConfig {
         smoke: Boolean = false,
         plugins: Map<String, PluginPorts> = emptyMap(),
         rootPorts: RootPorts? = null,
+        autoUrl: String = "",
+        autoInterval: String = "",
     ): String =
-        PrettyJson.encodeToString(JsonObject.serializer(), build(profiles, settings, smoke, plugins, rootPorts))
+        PrettyJson.encodeToString(
+            JsonObject.serializer(),
+            build(profiles, settings, smoke, plugins, rootPorts, autoUrl, autoInterval),
+        )
 
     fun buildUrlTestJson(outbound: Outbound, settings: Settings, socksPort: Int? = null): String =
         PrettyJson.encodeToString(JsonObject.serializer(), buildUrlTestConfig(outbound, settings, socksPort))
 
     private fun buildUrlTestConfig(o: Outbound, settings: Settings, socksPort: Int?): JsonObject = buildJsonObject {
         require(o !is Outbound.WireGuard) { "URL Test не поддерживает WireGuard/AmneziaWG" }
+        require(o !is Outbound.Auto) { "URL Test не поддерживает Auto-группу напрямую" }
         put("log", buildJsonObject { put("level", "error"); put("timestamp", false) })
         if (socksPort != null) {
             putJsonArray("inbounds") {
@@ -151,12 +163,16 @@ object SingBoxConfig {
                         put("tag", TAG_TRANSFER_IN)
                         put("listen", LOCALHOST)
                         put("listen_port", socksPort)
+                        sessionUsers()
                     },
                 )
             }
         }
         put("dns", buildJsonObject {
-            putJsonArray("servers") { add(directDnsServer(TAG_DNS_DIRECT, settings.directDns, serverDialStrategy(settings))) }
+            putJsonArray("servers") {
+                add(localDnsServer(TAG_DNS_LOCAL))
+                add(directDnsServer(TAG_DNS_DIRECT, settings.directDns, serverDialStrategy(settings)))
+            }
             put("final", TAG_DNS_DIRECT)
             put("strategy", answerStrategy(settings))
         })
@@ -184,7 +200,12 @@ object SingBoxConfig {
         else -> SettingsDefaults.SERVER_DIAL_STRATEGY
     }
 
-    private fun dns(settings: Settings, fakeDnsEnabled: Boolean): JsonObject = buildJsonObject {
+    private fun dns(
+        profiles: List<Profile>,
+        settings: Settings,
+        fakeDnsEnabled: Boolean,
+        ruDirectActive: Boolean = false,
+    ): JsonObject = buildJsonObject {
         putJsonArray("servers") {
             add(
                 dnsServer(
@@ -215,6 +236,34 @@ object SingBoxConfig {
                 })
             }
             if (fakeDnsEnabled) {
+                val directDnsHost = bootstrapHost(settings.directDns)
+                    ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && !isIpLiteral(it) }
+                if (directDnsHost != null) {
+                    add(buildJsonObject {
+                        putJsonArray("domain") { add(directDnsHost) }
+                        put("action", "route")
+                        put("server", TAG_DNS_LOCAL)
+                    })
+                }
+                val directDomains = directBootstrapDomains(profiles, settings, directDnsHost)
+                if (directDomains.isNotEmpty()) {
+                    add(buildJsonObject {
+                        putJsonArray("domain") { directDomains.forEach { add(it) } }
+                        put("action", "route")
+                        put("server", TAG_DNS_DIRECT)
+                    })
+                }
+            }
+            if (ruDirectActive) {
+                add(buildJsonObject {
+                    putJsonArray("domain_suffix") {
+                        RU_DIRECT_SUFFIXES.forEach { add(it) }
+                    }
+                    put("action", "route")
+                    put("server", TAG_DNS_DIRECT)
+                })
+            }
+            if (fakeDnsEnabled) {
                 add(buildJsonObject {
                     putJsonArray("inbound") { add("tun-in") }
                     putJsonArray("query_type") { add("HTTPS"); add("SVCB") }
@@ -232,6 +281,23 @@ object SingBoxConfig {
         put("final", TAG_DNS_REMOTE)
         put("strategy", answerStrategy(settings))
         put("independent_cache", true)
+    }
+
+    private fun directBootstrapDomains(
+        profiles: List<Profile>,
+        settings: Settings,
+        directDnsHost: String?,
+    ): List<String> {
+        val result = LinkedHashSet<String>()
+        profiles.forEach { profile ->
+            val host = profile.outbound.server.trim().lowercase()
+            if (host.isNotEmpty() && !isIpLiteral(host) && host != directDnsHost) result += host
+        }
+        val remoteDnsHost = bootstrapHost(settings.remoteDns)?.trim()?.lowercase().orEmpty()
+        if (remoteDnsHost.isNotEmpty() && !isIpLiteral(remoteDnsHost) && remoteDnsHost != directDnsHost) {
+            result += remoteDnsHost
+        }
+        return result.toList()
     }
 
     private fun dnsServer(
@@ -434,6 +500,7 @@ object SingBoxConfig {
             put("tag", TAG_ROOT_PROBE)
             put("listen", LOCALHOST)
             put("listen_port", ports.probe)
+            sessionUsers()
         })
     }
 
@@ -446,6 +513,25 @@ object SingBoxConfig {
         put("tag", TAG_PROXY_IN)
         put("listen", if (settings.proxyAllowLan) "0.0.0.0" else LOCALHOST)
         put("listen_port", settings.proxyPort)
+        if (settings.proxyAuth) {
+            users(
+                settings.proxyUser.ifBlank { LocalProxyAuth.USER },
+                settings.proxyPassword.ifBlank { LocalProxyAuth.password },
+            )
+        }
+    }
+
+    private fun JsonObjectBuilder.sessionUsers() = users(LocalProxyAuth.USER, LocalProxyAuth.password)
+
+    private fun JsonObjectBuilder.users(user: String, password: String) {
+        putJsonArray("users") {
+            add(
+                buildJsonObject {
+                    put("username", user)
+                    put("password", password)
+                },
+            )
+        }
     }
 
     private fun smokeInbound(): JsonObject = buildJsonObject {
@@ -471,6 +557,10 @@ object SingBoxConfig {
                 put("server", LOCALHOST)
                 put("server_port", ports.socksPort)
                 put("version", "5")
+                if (pluginGuardsLoopback(profile.outbound)) {
+                    put("username", LocalProxyAuth.USER)
+                    put("password", LocalProxyAuth.password)
+                }
             }
         } else {
             outbound(profile.outbound, settings, tag)
@@ -484,6 +574,7 @@ object SingBoxConfig {
                 put("tag", pluginMappingTag(profile.id))
                 put("listen", LOCALHOST)
                 put("listen_port", ports.mappingPort)
+                if (pluginGuardsLoopback(profile.outbound)) sessionUsers()
             } else {
                 put("type", "direct")
                 put("tag", pluginMappingTag(profile.id))
@@ -501,6 +592,8 @@ object SingBoxConfig {
         is Outbound.Vless -> PluginSession.needsXray(outbound)
         else -> false
     }
+
+    internal fun pluginGuardsLoopback(outbound: Outbound): Boolean = outbound !is Outbound.Olcrtc
 
     private fun outbound(o: Outbound, settings: Settings, tag: String): JsonObject = buildJsonObject {
         put("tag", tag)
@@ -582,6 +675,8 @@ object SingBoxConfig {
             is Outbound.WireGuard -> put("type", "wireguard")
             is Outbound.Naive, is Outbound.Mieru, is Outbound.Olcrtc ->
                 error("${o.protocol} требует внешний процесс — используйте pluginOrDirect")
+            is Outbound.Auto ->
+                error("Auto-группа должна быть развёрнута до сборки конфига")
         }
     }
 
@@ -704,15 +799,29 @@ object SingBoxConfig {
         put("padding", true)
     }
 
-    private fun urltest(nodeTags: List<String>, url: String): JsonObject = buildJsonObject {
+    private fun urltest(nodeTags: List<String>, url: String, interval: String = ""): JsonObject = buildJsonObject {
         put("type", "urltest")
         put("tag", TAG_AUTO)
         putJsonArray("outbounds") { nodeTags.forEach { add(it) } }
         put("url", url.ifBlank { "https://www.gstatic.com/generate_204" })
-        put("interval", "1m")
-        put("tolerance", 100)
+        put("interval", normalizeUrlTestInterval(interval))
+        put("tolerance", 150)
         put("idle_timeout", "30m")
-        put("interrupt_exist_connections", true)
+        put("interrupt_exist_connections", false)
+    }
+
+    internal fun normalizeUrlTestInterval(raw: String): String {
+        val t = raw.trim().lowercase()
+        if (t.isEmpty()) return "3m"
+        val seconds = when {
+            t.endsWith("ms") -> t.dropLast(2).toLongOrNull()?.div(1000L)
+            t.endsWith("s") -> t.dropLast(1).toLongOrNull()
+            t.endsWith("m") -> t.dropLast(1).toLongOrNull()?.times(60L)
+            t.endsWith("h") -> t.dropLast(1).toLongOrNull()?.times(3600L)
+            else -> t.toLongOrNull()
+        } ?: return "3m"
+        val clamped = seconds.coerceIn(60L, 1800L)
+        return if (clamped % 60L == 0L) "${clamped / 60L}m" else "${clamped}s"
     }
 
     private fun selector(nodeTags: List<String>): JsonObject = buildJsonObject {
@@ -792,7 +901,9 @@ object SingBoxConfig {
             }
             if (ruDirectActive) {
                 add(buildJsonObject {
-                    putJsonArray("domain_suffix") { add(".ru"); add(".su") }
+                    putJsonArray("domain_suffix") {
+                        RU_DIRECT_SUFFIXES.forEach { add(it) }
+                    }
                     put("outbound", TAG_DIRECT)
                 })
                 add(buildJsonObject {
@@ -843,6 +954,8 @@ object SingBoxConfig {
                 put("store_rdrc", true)
             }
         }
+
+    private val RU_DIRECT_SUFFIXES = listOf(".ru", ".su", ".xn--p1ai")
 
     private val SUPPORTED_TUN_STACKS = setOf("gvisor", "system", "mixed")
 

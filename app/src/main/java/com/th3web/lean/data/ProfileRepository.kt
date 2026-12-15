@@ -300,31 +300,58 @@ class ProfileRepository(context: Context) {
     @VisibleForTesting
     internal fun reconcile(old: List<Profile>, fresh: List<Profile>): List<Profile> {
         val pool = old.toMutableList()
-        return fresh.map { f ->
+        val matched = arrayOfNulls<Profile>(fresh.size)
+        val unmatchedIndices = ArrayList<Int>()
+
+        fresh.forEachIndexed { index, f ->
             val m = pool.firstOrNull { it.outbound == f.outbound }
                 ?: pool.firstOrNull { sameWgIgnoringAwg(it.outbound, f.outbound) }
                 ?: pool.firstOrNull { it.name == f.name && it.displayHost == f.displayHost }
             if (m != null) {
                 pool.remove(m)
-                val mo = m.outbound
-                val fo = f.outbound
-                val outbound = if (fo is Outbound.WireGuard && mo is Outbound.WireGuard) {
-                    fo.copy(awg = mo.awg, amneziaUnsupported = mo.amneziaUnsupported)
-                } else {
-                    fo
-                }
-                f.copy(
-                    outbound = outbound,
-                    id = m.id,
-                    latencyMs = m.latencyMs,
-                    createdAt = m.createdAt,
-                    favorite = m.favorite,
-                    excludedFromTest = m.excludedFromTest,
-                )
+                matched[index] = mergeReconciled(m, f)
             } else {
-                f
+                unmatchedIndices += index
             }
         }
+
+        if (unmatchedIndices.isNotEmpty() && pool.isNotEmpty()) {
+            val freshNameCounts = unmatchedIndices.groupingBy { fresh[it].name }.eachCount()
+            val poolNameCounts = pool.groupingBy { it.name }.eachCount()
+            for (index in unmatchedIndices) {
+                val f = fresh[index]
+                val uniqueByName = freshNameCounts[f.name] == 1 && poolNameCounts[f.name] == 1
+                val m = if (uniqueByName) pool.firstOrNull { it.name == f.name } else null
+                if (m != null) {
+                    pool.remove(m)
+                    matched[index] = mergeReconciled(m, f)
+                } else {
+                    matched[index] = f
+                }
+            }
+        }
+
+        return fresh.indices.map { index -> matched[index] ?: fresh[index] }
+    }
+
+    private fun mergeReconciled(m: Profile, f: Profile): Profile {
+        val mo = m.outbound
+        val fo = f.outbound
+        val outbound = if (fo is Outbound.WireGuard && mo is Outbound.WireGuard) {
+            fo.copy(awg = mo.awg, amneziaUnsupported = mo.amneziaUnsupported)
+        } else {
+            fo
+        }
+        val endpointUnchanged = mo == fo || sameWgIgnoringAwg(mo, fo)
+        return f.copy(
+            outbound = outbound,
+            id = m.id,
+            latencyMs = if (endpointUnchanged) m.latencyMs else null,
+            latencyAtMs = if (endpointUnchanged) m.latencyAtMs else 0L,
+            createdAt = m.createdAt,
+            favorite = m.favorite,
+            excludedFromTest = m.excludedFromTest,
+        )
     }
 
     private fun sameWgIgnoringAwg(a: Outbound, b: Outbound): Boolean =
@@ -357,21 +384,49 @@ class ProfileRepository(context: Context) {
         due.forEach { runCatching { updateSubscription(it.id) } }
     }
 
-    suspend fun updateSubscription(id: String): Result<Int> {
+    suspend fun updateSubscription(id: String): Result<Int> =
+        updateSubscriptionWithDiff(id).map { it.currentCount }
+
+    suspend fun updateSubscriptionWithDiff(id: String): Result<SubscriptionDiff> {
         val sub = _state.value.subscriptions.find { it.id == id }
             ?: return Result.failure(IllegalArgumentException("subscription not found"))
-        return fetchSub(sub.url, id, previousCount = sub.profileCount).mapCatching { f ->
+        val fetched = fetchSub(sub.url, id, previousCount = sub.profileCount)
+        if (fetched.isFailure) {
+            Result.failure<Int>(fetched.exceptionOrNull()!!).recordHwidFailure(sub)
+            return Result.failure(fetched.exceptionOrNull()!!)
+        }
+        val f = fetched.getOrThrow()
+        var diff: SubscriptionDiff? = null
+        val applied = runCatching {
             update { s ->
-                if (s.subscriptions.none { it.id == id }) return@update s
-                val fresh = reconcile(s.profiles.filter { it.subscriptionId == id }, f.profiles)
+                val currentSub = s.subscriptions.find { it.id == id } ?: return@update s
+                val previous = s.profiles.filter { it.subscriptionId == id }
+                val fresh = reconcile(previous, f.profiles)
+                val updatedSub = applyMeta(currentSub, f)
+                diff = SubscriptionDiffEngine.compute(
+                    subscriptionId = id,
+                    subscriptionName = updatedSub.displayName,
+                    oldProfiles = previous,
+                    reconciledProfiles = fresh,
+                )
                 s.copy(
                     profiles = s.profiles.filterNot { it.subscriptionId == id } +
                         fresh.map { it.withTimestamp() },
-                    subscriptions = s.subscriptions.map { if (it.id == id) applyMeta(it, f) else it },
+                    subscriptions = s.subscriptions.map { if (it.id == id) updatedSub else it },
                 )
             }
-            f.profiles.size
-        }.recordHwidFailure(sub)
+            diff ?: SubscriptionDiff(
+                subscriptionId = id,
+                subscriptionName = sub.displayName,
+                previousCount = sub.profileCount,
+                currentCount = f.profiles.size,
+                added = emptyList(),
+                removed = emptyList(),
+                updated = emptyList(),
+            )
+        }
+        applied.map { it.currentCount }.recordHwidFailure(sub)
+        return applied
     }
 
     suspend fun editSubscription(id: String, name: String, url: String): Result<Int> {

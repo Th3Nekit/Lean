@@ -1,5 +1,6 @@
 package com.th3web.lean.data
 
+import com.th3web.lean.data.model.AmneziaParams
 import com.th3web.lean.data.model.Outbound
 import com.th3web.lean.data.model.Profile
 import org.junit.Assert.assertEquals
@@ -58,6 +59,28 @@ class AutoPickTest {
         assertEquals(AutoPick.candidates(servers).first().id, AutoPick.predicted(servers)!!.id)
         assertEquals("fast", AutoPick.predicted(servers)!!.id)
         assertNull(AutoPick.predicted(emptyList()))
+    }
+
+    @Test
+    fun amneziaWireGuardProfilesAreExcludedFromAutoCandidates() {
+        val awg = Profile(
+            id = "awg-fast",
+            name = "AWG",
+            outbound = Outbound.WireGuard(
+                server = "1.2.3.4",
+                serverPort = 51820,
+                privateKey = "priv",
+                peerPublicKey = "pub",
+                localAddresses = listOf("10.0.0.2/32"),
+                awg = AmneziaParams(jc = 4),
+            ),
+            latencyMs = 5,
+        )
+        val regular = server("vless-slow", latency = 180)
+
+        assertEquals(listOf("vless-slow"), AutoPick.candidates(listOf(awg, regular)).map { it.id })
+        assertEquals("vless-slow", AutoPick.predicted(listOf(awg, regular))?.id)
+        assertNull(AutoPick.predicted(listOf(awg)))
     }
 
     private companion object {

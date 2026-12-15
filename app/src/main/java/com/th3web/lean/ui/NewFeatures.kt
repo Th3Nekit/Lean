@@ -15,6 +15,8 @@ enum class NewFeature(val key: String) {
     ROOT_CAPTURE("root_capture"),
     SUBSCRIPTION_NOTES("subscription_notes"),
     SETTINGS_SEARCH("settings_search"),
+    PROXY_AUTH("proxy_auth"),
+    NEW_YEAR_THEME("new_year_theme"),
 }
 
 object NewFeatures {

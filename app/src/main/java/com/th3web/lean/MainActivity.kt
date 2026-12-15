@@ -99,6 +99,8 @@ class MainActivity : ComponentActivity() {
                 ) { result ->
                     if (result.resultCode == Activity.RESULT_OK) {
                         pendingProfileId?.let { CoreManager.connect(context, it) }
+                    } else if (pendingProfileId != null) {
+                        Toast.makeText(context, tr("Разрешение VPN не выдано"), Toast.LENGTH_SHORT).show()
                     }
                     pendingProfileId = null
                 }

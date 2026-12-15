@@ -79,6 +79,16 @@ data class AppearanceSpec(
     val bgImageAlign: String = SettingsDefaults.BG_IMAGE_ALIGN,
     val glassPanels: Boolean = false,
     val glassTint: Int = SettingsDefaults.GLASS_TINT,
+    val nySnow: Boolean = false,
+    val nySnowDensity: Int = SettingsDefaults.NY_SNOW_DENSITY,
+    val nySnowSize: Int = SettingsDefaults.NY_SNOW_SIZE,
+    val nySnowSpeed: Int = SettingsDefaults.NY_SNOW_SPEED,
+    val nySnowWind: Int = SettingsDefaults.NY_SNOW_WIND,
+    val nyGarland: Boolean = false,
+    val nyGarlandStyle: String = SettingsDefaults.NY_GARLAND_STYLE,
+    val nyGarlandMode: String = SettingsDefaults.NY_GARLAND_MODE,
+    val nyGarlandBrightness: Int = SettingsDefaults.NY_GARLAND_BRIGHTNESS,
+    val nyFrost: Boolean = false,
     val sysbarInk: String = "auto",
     val splashTheme: Boolean = true,
 ) {
@@ -193,6 +203,16 @@ fun Settings.appearanceSpec(
         bgImageAlign = AppearanceNorm.bgImageAlign(bgImageAlign),
         glassPanels = glassPanels,
         glassTint = AppearanceNorm.glassTint(glassTint),
+        nySnow = nySnow,
+        nySnowDensity = AppearanceNorm.nySnowDensity(nySnowDensity),
+        nySnowSize = AppearanceNorm.nySnowSize(nySnowSize),
+        nySnowSpeed = AppearanceNorm.nySnowSpeed(nySnowSpeed),
+        nySnowWind = AppearanceNorm.nySnowWind(nySnowWind),
+        nyGarland = nyGarland,
+        nyGarlandStyle = AppearanceNorm.nyGarlandStyle(nyGarlandStyle),
+        nyGarlandMode = AppearanceNorm.nyGarlandMode(nyGarlandMode),
+        nyGarlandBrightness = AppearanceNorm.nyGarlandBrightness(nyGarlandBrightness),
+        nyFrost = nyFrost,
         sysbarInk = sysbarInk,
         splashTheme = splashTheme,
     )
@@ -337,6 +357,16 @@ object LeanOptions {
     var bgImageAlign by mutableStateOf(SettingsDefaults.BG_IMAGE_ALIGN)
     var glassPanels by mutableStateOf(false)
     var glassTint by mutableStateOf(SettingsDefaults.GLASS_TINT)
+    var nySnow by mutableStateOf(false)
+    var nySnowDensity by mutableStateOf(SettingsDefaults.NY_SNOW_DENSITY)
+    var nySnowSize by mutableStateOf(SettingsDefaults.NY_SNOW_SIZE)
+    var nySnowSpeed by mutableStateOf(SettingsDefaults.NY_SNOW_SPEED)
+    var nySnowWind by mutableStateOf(SettingsDefaults.NY_SNOW_WIND)
+    var nyGarland by mutableStateOf(false)
+    var nyGarlandStyle by mutableStateOf(SettingsDefaults.NY_GARLAND_STYLE)
+    var nyGarlandMode by mutableStateOf(SettingsDefaults.NY_GARLAND_MODE)
+    var nyGarlandBrightness by mutableStateOf(SettingsDefaults.NY_GARLAND_BRIGHTNESS)
+    var nyFrost by mutableStateOf(false)
 
     var sysbarInk by mutableStateOf("auto")
 
@@ -379,6 +409,16 @@ object LeanOptions {
         bgImageAlign = spec.bgImageAlign
         glassPanels = spec.glassPanels
         glassTint = spec.glassTint
+        nySnow = spec.nySnow
+        nySnowDensity = spec.nySnowDensity
+        nySnowSize = spec.nySnowSize
+        nySnowSpeed = spec.nySnowSpeed
+        nySnowWind = spec.nySnowWind
+        nyGarland = spec.nyGarland
+        nyGarlandStyle = spec.nyGarlandStyle
+        nyGarlandMode = spec.nyGarlandMode
+        nyGarlandBrightness = spec.nyGarlandBrightness
+        nyFrost = spec.nyFrost
         sysbarInk = spec.sysbarInk
     }
 }

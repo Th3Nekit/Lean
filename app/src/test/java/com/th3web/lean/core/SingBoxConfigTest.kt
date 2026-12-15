@@ -931,4 +931,69 @@ class SingBoxConfigTest {
         )
         assertTrue("custom direct DNS must be honoured", json.contains("1.1.1.1"))
     }
+
+    @Test
+    fun urlTestWithHostnameDirectDnsIncludesLocalResolver() {
+        val json = SingBoxConfig.buildUrlTestJson(
+            Outbound.Vless(server = "v.example.com", serverPort = 443, uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"),
+            Settings(directDns = "https://dns.google/dns-query"),
+        )
+        assertTrue("urltest hostname DoH needs dns-local server", json.contains("\"tag\": \"dns-local\""))
+        assertTrue("urltest hostname DoH references dns-local", json.contains("\"server\": \"dns-local\""))
+    }
+
+    @Test
+    fun urltestUsesCalmIntervalAndKeepsActiveConnectionsAlive() {
+        val profiles = listOf(
+            profile("A", Outbound.Shadowsocks(server = "a.example.com", serverPort = 8388, method = "aes-256-gcm", password = "x")),
+            profile("B", Outbound.Shadowsocks(server = "b.example.com", serverPort = 8388, method = "aes-256-gcm", password = "y")),
+        )
+        val json = SingBoxConfig.buildJson(profiles, Settings())
+        val autoBlock = jsonAfterTag(json, "auto", window = 480)
+        assertTrue("urltest interval must be 3m", autoBlock.contains("\"interval\": \"3m\""))
+        assertTrue("urltest tolerance must be 150", autoBlock.contains("\"tolerance\": 150"))
+        assertTrue("urltest must not interrupt live connections", autoBlock.contains("\"interrupt_exist_connections\": false"))
+        val selectorBlock = jsonAfterTag(json, "proxy", window = 480)
+        assertTrue("selector keeps immediate manual switch", selectorBlock.contains("\"interrupt_exist_connections\": true"))
+    }
+
+    @Test
+    fun ruDirectRoutesPunycodeRfAndResolvesRuDomainsDirectly() {
+        val p = profile(
+            "VLESS",
+            Outbound.Vless(server = "v.example.com", serverPort = 443, uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"),
+        )
+        val json = SingBoxConfig.buildJson(p, Settings(ruDirect = true, routingMode = RoutingMode.RULE))
+        assertTrue("ru-direct must include .xn--p1ai", json.contains("\".xn--p1ai\""))
+        val dnsSection = json.substringBefore("\"inbounds\"")
+        assertTrue("dns rules must route .ru/.su/.xn--p1ai directly", dnsSection.contains("\".ru\""))
+        assertTrue("dns rules must target dns-direct", dnsSection.contains("\"server\": \"dns-direct\""))
+    }
+
+    @Test
+    fun fakeDnsExcludesServerAndBootstrapDomainsBeforeFakeRule() {
+        val p = profile(
+            "VLESS",
+            Outbound.Vless(server = "node.example.com", serverPort = 443, uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"),
+        )
+        val config = kotlinx.serialization.json.Json.parseToJsonElement(
+            SingBoxConfig.buildJson(
+                p,
+                Settings(
+                    fakeDns = true,
+                    directDns = "https://dns.quad9.net/dns-query",
+                    remoteDns = "https://dns.google/dns-query",
+                ),
+            ),
+        ) as kotlinx.serialization.json.JsonObject
+        val dns = config["dns"] as kotlinx.serialization.json.JsonObject
+        val rules = (dns["rules"] as kotlinx.serialization.json.JsonArray).map { it.toString() }
+        val localRule = rules.indexOfFirst { it.contains("dns.quad9.net") && it.contains("dns-local") }
+        val directRule = rules.indexOfFirst {
+            it.contains("node.example.com") && it.contains("dns.google") && it.contains("dns-direct")
+        }
+        val fakeRule = rules.indexOfFirst { it.contains("dns-fake") }
+        assertTrue("directDns host must resolve via dns-local before dns-fake", localRule >= 0 && localRule < fakeRule)
+        assertTrue("server and remoteDns hosts must resolve via dns-direct before dns-fake", directRule >= 0 && directRule < fakeRule)
+    }
 }

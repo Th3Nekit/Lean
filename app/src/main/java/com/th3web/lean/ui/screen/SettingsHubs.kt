@@ -73,6 +73,7 @@ import com.th3web.lean.R
 import com.th3web.lean.core.AppIcon
 import androidx.compose.ui.text.style.TextAlign
 import com.th3web.lean.core.CoreManager
+import com.th3web.lean.core.LocalProxyAuth
 import com.th3web.lean.core.NetworkRule
 import com.th3web.lean.core.SingBoxConfig
 import com.th3web.lean.core.TravelPreset
@@ -82,6 +83,7 @@ import com.th3web.lean.data.AppearanceProfile
 import com.th3web.lean.data.AppearancePresets
 import com.th3web.lean.data.AppearanceRanges
 import com.th3web.lean.data.ClientSpoof
+import com.th3web.lean.data.HwId
 import com.th3web.lean.data.NamedAppearance
 import com.th3web.lean.data.decodeAppearance
 import com.th3web.lean.data.encode
@@ -204,6 +206,7 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     var editingFrom by remember { mutableStateOf(false) }
     var editingTo by remember { mutableStateOf(false) }
 
+    val newYearBadge = rememberNew(NewFeature.NEW_YEAR_THEME)
     HubScaffold(
         tr("Внешний вид"),
         onBack,
@@ -220,6 +223,7 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                     name = tr(named.name),
                     spec = rememberPresetSpec(named.profile, systemDark),
                     selected = named.profile == activeProfile,
+                    isNew = newYearBadge && named.name == AppearancePresets.NewYear.name,
                     onClick = { scope.launch { repo.applyAppearance(named.profile, named.name) } },
                 )
             }
@@ -342,6 +346,15 @@ fun AppearanceHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             ) { onNavigate(Routes.APPEARANCE_SERVERS) }
             LeanDivider()
             LeanNavItem(LeanIcon.Pulse, LeanColors.Ember, tr("Движение"), subtitle = tr("Анимации, переходы, вибро-отклик")) { onNavigate(Routes.APPEARANCE_MOTION) }
+            LeanDivider()
+            LeanNavItem(
+                LeanIcon.Cloud,
+                LeanColors.Accent,
+                tr("Новогоднее оформление"),
+                subtitle = tr("Снег, гирлянда, иней — включаются по отдельности"),
+                value = festiveSummary(settings),
+                isNew = newYearBadge,
+            ) { onNavigate(Routes.APPEARANCE_NEW_YEAR) }
             LeanDivider()
             LeanNavItem(LeanIcon.Gear, LeanColors.TextSecondary, tr("Фон и система"), subtitle = tr("Фон, системные панели, иконка, язык")) { onNavigate(Routes.APPEARANCE_SYSTEM) }
             LeanDivider()
@@ -491,6 +504,15 @@ private val AccentSwatchSize = 34.dp
 
 private fun presetLabel(s: Settings): String =
     if (s.appearancePreset == CUSTOM_PRESET) tr("Свой") else tr(s.appearancePreset)
+
+private fun festiveSummary(s: Settings): String {
+    val parts = buildList {
+        if (s.nySnow) add(tr("Снег"))
+        if (s.nyGarland) add(tr("Гирлянда"))
+        if (s.nyFrost) add(tr("Иней"))
+    }
+    return if (parts.isEmpty()) tr("Выкл.") else parts.joinToString(" · ")
+}
 
 private fun clockLabel(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)
 
@@ -830,6 +852,7 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
     var showUtlsDialog by remember { mutableStateOf(false) }
     var showSniDialog by remember { mutableStateOf(false) }
     var showProxyPortDialog by remember { mutableStateOf(false) }
+    var showProxyAuthDialog by remember { mutableStateOf(false) }
     var rulePickerFor by remember { mutableStateOf<PhysicalNetwork.Link?>(null) }
     var showTravelDialog by remember { mutableStateOf(false) }
     var showRoutingDialog by remember { mutableStateOf(false) }
@@ -839,6 +862,8 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
 
     val routingNew = rememberNew(NewFeature.ROUTING_MODE)
     val visibilityNew = rememberNew(NewFeature.VPN_VISIBILITY)
+    val proxyAuthNew = rememberNew(NewFeature.PROXY_AUTH)
+    val clipboard = rememberLeanClipboard()
     var rootLikely by remember(context) { mutableStateOf(settings.rootRedirect) }
     LaunchedEffect(context) {
         val likely = withContext(Dispatchers.IO) { VpnVisibility.rootLikelyQuick(context) }
@@ -905,6 +930,41 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
                     settings.proxyAllowLan,
                 ) { on ->
                     scope.launch { repo.setProxyAllowLan(on) }
+                }
+                LeanDivider()
+                LeanToggleItem(
+                    LeanIcon.Shield,
+                    if (settings.proxyAuth) LeanColors.Accent else LeanColors.Ember,
+                    tr("Логин и пароль"),
+                    if (settings.proxyAuth) {
+                        tr("Прокси пускает только по паролю")
+                    } else {
+                        tr("Прокси открыт любому приложению на устройстве")
+                    },
+                    settings.proxyAuth,
+                    isNew = proxyAuthNew,
+                ) { on ->
+                    scope.launch {
+                        if (on && settings.proxyPassword.isBlank()) {
+                            repo.setProxyPassword(LocalProxyAuth.newPassword())
+                        }
+                        repo.setProxyAuth(on)
+                    }
+                }
+                if (settings.proxyAuth) {
+                    LeanDivider()
+                    LeanNavItem(
+                        LeanIcon.Dots,
+                        LeanColors.Blue,
+                        tr("Данные для входа"),
+                        tr("Укажите их в приложении, которое ходит через прокси"),
+                        value = settings.proxyUser.ifBlank { SettingsDefaults.PROXY_USER },
+                    ) {
+                        if (settings.proxyPassword.isBlank()) {
+                            scope.launch { repo.setProxyPassword(LocalProxyAuth.newPassword()) }
+                        }
+                        showProxyAuthDialog = true
+                    }
                 }
             }
         }
@@ -1163,6 +1223,59 @@ fun ConnectionHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             },
         )
     }
+    if (showProxyAuthDialog) {
+        val proxyUser = settings.proxyUser.ifBlank { SettingsDefaults.PROXY_USER }
+        val proxyPassword = settings.proxyPassword
+        AlertDialog(
+            onDismissRequest = { showProxyAuthDialog = false },
+            title = { Text(tr("Данные для входа")) },
+            text = {
+                Column {
+                    Text(
+                        tr("Логин"),
+                        color = LeanColors.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Text(proxyUser, color = LeanColors.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        tr("Пароль"),
+                        color = LeanColors.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Text(
+                        proxyPassword.ifBlank { tr("ещё не создан") },
+                        color = LeanColors.TextPrimary,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        tr("Без пароля локальным прокси может воспользоваться любое приложение на телефоне — и выйти в сеть через ваш сервер, даже если вы вывели его из туннеля. Пароль остаётся на устройстве; новый применится при следующем подключении."),
+                        color = LeanColors.TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    TextButton(
+                        onClick = { scope.launch { repo.setProxyPassword(LocalProxyAuth.newPassword()) } },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    ) { Text(tr("Новый пароль"), color = LeanColors.Accent) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = proxyPassword.isNotBlank(),
+                    onClick = {
+                        clipboard.copy("$proxyUser:$proxyPassword")
+                        showProxyAuthDialog = false
+                    },
+                ) { Text(tr("Скопировать")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProxyAuthDialog = false }) {
+                    Text(tr("Готово"), color = LeanColors.TextSecondary)
+                }
+            },
+        )
+    }
     if (showTravelDialog) {
         val applied = settings.travelMode
         AlertDialog(
@@ -1324,6 +1437,18 @@ fun ProviderHub(onBack: () -> Unit, onNavigate: (String) -> Unit) {
             LeanDivider()
             LeanToggleItem(LeanIcon.Shield, LeanColors.Blue, tr("Отправлять HWID"), tr("Заголовок x-hwid в запросах подписки"), settings.sendHwid) { on ->
                 scope.launch { repo.setSendHwid(on) }
+            }
+            LeanDivider()
+            val hwid = remember(context) { HwId.get(context) }
+            LeanNavItem(
+                LeanIcon.Info,
+                LeanColors.TextSecondary,
+                tr("ID устройства (HWID)"),
+                subtitle = hwid,
+                value = tr("копировать"),
+            ) {
+                clipboard.copy(hwid)
+                Toast.makeText(context, tr("Скопировано"), Toast.LENGTH_SHORT).show()
             }
             LeanDivider()
             LeanNavItem(LeanIcon.Speed, LeanColors.Accent, tr("Настройки пинга"), value = settings.pingProtocol) { onNavigate(Routes.PING) }

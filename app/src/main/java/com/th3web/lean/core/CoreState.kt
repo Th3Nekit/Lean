@@ -19,10 +19,12 @@ data class OutboundNode(
     val tag: String,
     val type: String,
     val delayMs: Int?,
+    val name: String = "",
 )
 
 data class OutboundGroupState(
     val tag: String,
     val selected: String,
     val items: List<OutboundNode>,
+    val confirmed: Boolean = true,
 )

@@ -6,8 +6,8 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.th3web.lean.core.plugin.PluginSession
@@ -19,6 +19,10 @@ import java.net.InetAddress
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 private const val LINUX_SOCK_NONBLOCK = 0x800
 
@@ -72,21 +76,30 @@ object Pinger {
             reading?.loadedMs ?: NOT_MEASURED
         }
         "GET", "HEAD", "URLTEST" -> {
-            val viaCore = if (
-                outbound != null && supportsUrlTest(outbound) &&
-                urlTestProbe != null && !pingUrl.isNullOrBlank()
-            ) {
-                urlTestProbe(outbound, pingUrl, timeoutMs)
+            if (outbound != null && !supportsUrlTest(outbound)) {
+                if (udpService) {
+                    udpLatency(host, port, timeoutMs, protect, resolve)
+                        .takeIf { it >= 0 } ?: icmpLatency(host, port, timeoutMs, protect, resolve)
+                } else {
+                    tcpLatency(host, port, timeoutMs, protect, resolve)
+                }
             } else {
-                null
-            }
-            if (viaCore == null && outbound != null) {
-                PingState.countSubstitution()
-            }
-            viaCore ?: if (outbound == null && protocol.uppercase() != URL_TEST_PROTOCOL && !pingUrl.isNullOrBlank()) {
-                httpLatency(pingUrl, protocol.uppercase(), timeoutMs)
-            } else {
-                -1
+                val viaCore = if (
+                    outbound != null && supportsUrlTest(outbound) &&
+                    urlTestProbe != null && !pingUrl.isNullOrBlank()
+                ) {
+                    urlTestProbe(outbound, pingUrl, timeoutMs)
+                } else {
+                    null
+                }
+                if (viaCore == null && outbound != null) {
+                    PingState.countSubstitution()
+                }
+                viaCore ?: if (outbound == null && protocol.uppercase() != URL_TEST_PROTOCOL && !pingUrl.isNullOrBlank()) {
+                    httpLatency(pingUrl, protocol.uppercase(), timeoutMs)
+                } else {
+                    -1
+                }
             }
         }
         else ->
@@ -106,7 +119,7 @@ object Pinger {
     }
 
     fun supportsUrlTest(o: Outbound): Boolean = when {
-        o is Outbound.WireGuard -> false
+        o is Outbound.WireGuard || o is Outbound.Auto -> false
         o is Outbound.Vless -> true
         else -> !PluginSession.isPluginOutbound(o)
     }
@@ -137,6 +150,38 @@ object Pinger {
             }
         }
 
+    private val dnsWorkers = ThreadPoolExecutor(
+        16, 16, 30L, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>(),
+        { task -> Thread(task, "lean-ping-dns").apply { isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
+
+    private suspend fun resolveHostBounded(
+        host: String,
+        timeoutMs: Int,
+        resolve: ((String) -> InetAddress)?,
+    ): InetAddress? {
+        if (timeoutMs <= 0) return null
+        val result = CompletableDeferred<InetAddress?>()
+        val future = try {
+            dnsWorkers.submit {
+                try {
+                    result.complete(resolve?.invoke(host) ?: InetAddress.getByName(host))
+                } catch (error: ProbeRouteLost) {
+                    result.completeExceptionally(error)
+                } catch (_: Exception) {
+                    result.complete(null)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            return null
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs.toLong()) { result.await() }
+        } finally {
+            if (!result.isCompleted) future.cancel(true)
+        }
+    }
+
     suspend fun icmpLatency(
         host: String,
         port: Int,
@@ -146,9 +191,7 @@ object Pinger {
     ): Int = withContext(Dispatchers.IO) {
         var fd: FileDescriptor? = null
         try {
-            val addr = withTimeoutOrNull(timeoutMs.toLong()) {
-                runInterruptible { resolve?.invoke(host) ?: InetAddress.getByName(host) }
-            } ?: return@withContext -1
+            val addr = resolveHostBounded(host, timeoutMs, resolve) ?: return@withContext -1
             val isV6 = addr is Inet6Address
             val proto = if (isV6) IPPROTO_ICMPV6 else IPPROTO_ICMP
             val domain = if (isV6) OsConstants.AF_INET6 else OsConstants.AF_INET
@@ -232,9 +275,7 @@ object Pinger {
     ): Int = withContext(Dispatchers.IO) {
         var fd: FileDescriptor? = null
         try {
-            val addr = withTimeoutOrNull(timeoutMs.toLong()) {
-                runInterruptible { resolve?.invoke(host) ?: InetAddress.getByName(host) }
-            } ?: return@withContext -1
+            val addr = resolveHostBounded(host, timeoutMs, resolve) ?: return@withContext -1
             val isV6 = addr is Inet6Address
             val domain = if (isV6) OsConstants.AF_INET6 else OsConstants.AF_INET
 
@@ -297,9 +338,7 @@ object Pinger {
     ): Int = withContext(Dispatchers.IO) {
         var fd: FileDescriptor? = null
         try {
-            val addr = withTimeoutOrNull(timeoutMs.toLong()) {
-                runInterruptible { resolve?.invoke(host) ?: InetAddress.getByName(host) }
-            } ?: return@withContext -1
+            val addr = resolveHostBounded(host, timeoutMs, resolve) ?: return@withContext -1
             val isV6 = addr is Inet6Address
             val domain = if (isV6) OsConstants.AF_INET6 else OsConstants.AF_INET
 

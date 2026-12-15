@@ -53,6 +53,12 @@ import com.th3web.lean.ui.theme.AppearanceSpec
 import com.th3web.lean.ui.theme.BackgroundImage
 import com.th3web.lean.ui.theme.backgroundImagePlan
 import com.th3web.lean.ui.theme.drawBackgroundImage
+import com.th3web.lean.ui.theme.drawFestiveFrost
+import com.th3web.lean.ui.theme.drawFestiveGarland
+import com.th3web.lean.ui.theme.drawRealisticSnow
+import com.th3web.lean.ui.theme.drawWinterSkyBackdrop
+import com.th3web.lean.ui.theme.festiveConfig
+import com.th3web.lean.ui.theme.rememberFestiveClock
 import com.th3web.lean.ui.theme.LeanPalette
 import com.th3web.lean.ui.theme.leanShapes
 import com.th3web.lean.ui.theme.leanTypography
@@ -72,6 +78,8 @@ fun AppearancePreview(
     onHeroClick: (() -> Unit)? = null,
 ) {
     val moving = animate && spec.motionEnabled
+    val festive = remember(spec) { spec.festiveConfig() }
+    val festiveTime = rememberFestiveClock(moving && festive.animated)
     val shapes = remember(spec.corner) { leanShapes(spec.corner) }
     val typography = remember(spec) { leanTypography(spec) }
     MaterialTheme(
@@ -87,11 +95,34 @@ fun AppearancePreview(
                 .clip(frame)
                 .background(palette.background)
                 .drawBehind {
-                    if (spec.bgStyle == "image") {
-                        val image = BackgroundImage.forBlur(spec.bgImageBlur)
-                        if (image != null) {
-                            drawBackgroundImage(backgroundImagePlan(image, size, palette.background))
+                    when (spec.bgStyle) {
+                        "image" -> {
+                            val image = BackgroundImage.forBlur(spec.bgImageBlur)
+                            if (image != null) {
+                                drawBackgroundImage(backgroundImagePlan(image, size, palette.background))
+                            }
                         }
+                        "snow" -> drawWinterSkyBackdrop(
+                            base = palette.background,
+                            accent = palette.accent,
+                            light = palette.light,
+                        )
+                    }
+                    if (festive.frost) {
+                        drawFestiveFrost(
+                            accent = palette.accent,
+                            light = palette.light,
+                            compact = compact,
+                        )
+                    }
+                    if (festive.snow) {
+                        drawRealisticSnow(
+                            config = festive,
+                            accent = palette.accent,
+                            light = palette.light,
+                            timeSec = festiveTime,
+                            compact = compact,
+                        )
                     }
                 }
                 .rim(rimWidth(spec), palette.outline, frame),
@@ -101,6 +132,21 @@ fun AppearancePreview(
                 PreviewScene.SERVERS -> ServersScene(palette, spec, compact)
                 PreviewScene.SETTINGS -> SettingsScene(palette, spec, compact)
                 else -> HomeScene(palette, spec, state, moving, compact, onHeroClick)
+            }
+            if (festive.garland) {
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(if (compact) 22.dp else 30.dp),
+                ) {
+                    drawFestiveGarland(
+                        config = festive,
+                        light = palette.light,
+                        timeSec = festiveTime,
+                        compact = true,
+                    )
+                }
             }
             if (debug) DebugOverlay(palette, spec)
         }
